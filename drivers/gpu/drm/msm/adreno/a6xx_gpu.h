@@ -101,6 +101,7 @@ struct a6xx_gpu {
 	unsigned int preempt_level;
 	bool uses_gmem;
 	bool skip_save_restore;
+	bool preempt_timer_initialized;
 
 	struct drm_gem_object *preempt_postamble_bo;
 	void *preempt_postamble_ptr;
