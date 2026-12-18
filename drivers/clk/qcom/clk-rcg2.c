@@ -4,6 +4,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/y900_trace.h>
 #include <linux/bitops.h>
 #include <linux/err.h>
 #include <linux/bug.h>
@@ -1143,6 +1144,9 @@ static int clk_pixel_determine_rate(struct clk_hw *hw,
 		request = (req->rate * frac->den) / frac->num;
 
 		src_rate = clk_hw_round_rate(req->best_parent_hw, request);
+		y900_pr("Y900PX want=%lu frac=%u/%u req=%lu src=%lu w=%s\n",
+			req->rate, frac->num, frac->den, request, src_rate,
+			clk_hw_get_name(req->best_parent_hw));
 		if ((src_rate < (request - delta)) ||
 			(src_rate > (request + delta)))
 			continue;
