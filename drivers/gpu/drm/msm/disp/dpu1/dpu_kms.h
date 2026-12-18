@@ -64,6 +64,9 @@ struct dpu_kms {
 
 	/* io/register spaces: */
 	void __iomem *mmio, *vbif;
+	void __iomem *qactive_reg;
+	u32 qactive_restore;
+	bool qactive_saved;
 
 	struct regulator *vdd;
 	struct regulator *mmagic;

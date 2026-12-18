@@ -464,6 +464,8 @@ const struct dpu_mdss_cfg dpu_sm8750_cfg = {
 	.mdss_ver = &sm8750_mdss_ver,
 	.caps = &sm8750_dpu_caps,
 	.mdp = &sm8750_mdp,
+	/* UIDLE is at MDSS + 0x80000; the MDP mapping starts at +0x1000. */
+	.qactive_offset = 0x7f00c,
 	.cdm = &dpu_cdm_5_x,
 	.ctl_count = ARRAY_SIZE(sm8750_ctl),
 	.ctl = sm8750_ctl,
@@ -485,7 +487,7 @@ const struct dpu_mdss_cfg dpu_sm8750_cfg = {
 	.cwb = sm8650_cwb,
 	.intf_count = ARRAY_SIZE(sm8750_intf),
 	.intf = sm8750_intf,
-	.vbif = &sm8650_vbif,
+	.vbif = &sm8750_vbif,
 	.perf = &sm8750_perf_data,
 };
 

@@ -905,6 +905,7 @@ static void _dpu_kms_hw_destroy(struct dpu_kms *dpu_kms)
 static void dpu_kms_destroy(struct msm_kms *kms)
 {
 	struct dpu_kms *dpu_kms;
+	int ret;
 
 	if (!kms) {
 		DPU_ERROR("invalid kms\n");
@@ -912,6 +913,18 @@ static void dpu_kms_destroy(struct msm_kms *kms)
 	}
 
 	dpu_kms = to_dpu_kms(kms);
+
+	/* Resume restores a pending override before the register map goes away. */
+	if (dpu_kms->qactive_saved) {
+		ret = pm_runtime_resume_and_get(&dpu_kms->pdev->dev);
+		if (ret < 0) {
+			DPU_ERROR("cannot restore QACTIVE at teardown: %d\n", ret);
+		} else {
+			dpu_kms->qactive_reg = NULL;
+			pm_runtime_put_sync(&dpu_kms->pdev->dev);
+		}
+	}
+	dpu_kms->qactive_reg = NULL;
 
 	_dpu_kms_hw_destroy(dpu_kms);
 
@@ -1154,6 +1167,7 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 {
 	struct dpu_kms *dpu_kms;
 	struct drm_device *dev;
+	struct resource *res;
 	int rc = -EINVAL;
 	unsigned long max_core_clk_rate;
 	u32 core_rev;
@@ -1293,6 +1307,16 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 	}
 
 	dpu_vbif_init_memtypes(dpu_kms);
+
+	if (dpu_kms->catalog->qactive_offset) {
+		res = platform_get_resource_byname(dpu_kms->pdev, IORESOURCE_MEM, "mdp");
+		if (!res || resource_size(res) <
+		    (resource_size_t)dpu_kms->catalog->qactive_offset + sizeof(u32)) {
+			rc = -EINVAL;
+			goto err_pm_put;
+		}
+		dpu_kms->qactive_reg = dpu_kms->mmio + dpu_kms->catalog->qactive_offset;
+	}
 
 	pm_runtime_put_sync(&dpu_kms->pdev->dev);
 
@@ -1446,17 +1470,54 @@ static void dpu_dev_remove(struct platform_device *pdev)
 	component_master_del(&pdev->dev, &msm_drm_ops);
 }
 
+/* Experimental SM8750 protocol test; all accesses require the DPU clocks. */
+static void dpu_kms_qactive_override(struct dpu_kms *dpu_kms, bool enable)
+{
+	u32 before, after;
+
+	if (!dpu_kms->qactive_reg || enable == dpu_kms->qactive_saved)
+		return;
+
+	if (enable) {
+		before = readl(dpu_kms->qactive_reg);
+		dpu_kms->qactive_restore = before;
+		dpu_kms->qactive_saved = true;
+		/* Stock asserts QACTIVE before the VBIF halt for mode2 entry. */
+		writel(before | BIT(31) | BIT(0), dpu_kms->qactive_reg);
+	} else {
+		before = readl(dpu_kms->qactive_reg);
+		/* The shared parent need not collapse between DPU callbacks. */
+		writel(dpu_kms->qactive_restore, dpu_kms->qactive_reg);
+		dpu_kms->qactive_saved = false;
+	}
+	/* Complete this register write before returning to the caller. */
+	after = readl(dpu_kms->qactive_reg);
+	pr_info("DPU_QACTIVE_TEST enable=%u before=%#x after=%#x saved=%#x\n",
+		enable, before, after, dpu_kms->qactive_restore);
+}
+
 static int __maybe_unused dpu_runtime_suspend(struct device *dev)
 {
 	int i;
 	struct msm_drm_private *priv = msm_drm_get_priv(dev);
 	struct dpu_kms *dpu_kms = to_dpu_kms(priv->kms);
 
+	pr_info("DPU_VBIF_BOOT suspend_begin registered=%u hw=%u parent_active=%u\n",
+		READ_ONCE(dpu_kms->dev->registered), !!dpu_kms->hw_vbif,
+		pm_runtime_active(dev->parent));
+	/*
+	 * The MDSS power domain may collapse as soon as the clocks are gone;
+	 * halt the VBIF AXI ports first where the hardware asks for it.
+	 */
+	dpu_kms_qactive_override(dpu_kms, true);
+	dpu_vbif_axi_halt_request(dpu_kms);
+
 	clk_bulk_disable_unprepare(dpu_kms->num_clocks, dpu_kms->clocks);
 
 	for (i = 0; i < dpu_kms->num_paths; i++)
 		icc_set_bw(dpu_kms->path[i], 0, 0);
 
+	pr_info("DPU_VBIF_BOOT suspend_end\n");
 	return 0;
 }
 
@@ -1470,17 +1531,24 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
 
 	ddev = dpu_kms->dev;
 
+	pr_info("DPU_VBIF_BOOT resume_begin registered=%u hw=%u parent_active=%u\n",
+		READ_ONCE(ddev->registered), !!dpu_kms->hw_vbif,
+		pm_runtime_active(dev->parent));
 	rc = clk_bulk_prepare_enable(dpu_kms->num_clocks, dpu_kms->clocks);
+	pr_info("DPU_VBIF_BOOT resume_clocks ret=%d\n", rc);
 	if (rc) {
 		DPU_ERROR("clock enable failed rc:%d\n", rc);
 		return rc;
 	}
 
+	dpu_vbif_axi_halt_release(dpu_kms);
+	dpu_kms_qactive_override(dpu_kms, false);
 	dpu_vbif_init_memtypes(dpu_kms);
 
 	drm_for_each_encoder(encoder, ddev)
 		dpu_encoder_virt_runtime_resume(encoder);
 
+	pr_info("DPU_VBIF_BOOT resume_end\n");
 	return rc;
 }
 

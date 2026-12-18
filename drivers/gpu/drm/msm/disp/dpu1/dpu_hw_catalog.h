@@ -713,6 +713,7 @@ struct dpu_perf_cfg {
  * @dma_formats        Supported formats for dma pipe
  * @cursor_formats     Supported formats for cursor pipe
  * @vig_formats        Supported formats for vig pipe
+ * @qactive_offset     QACTIVE override register relative to MDP, or zero
  */
 struct dpu_mdss_cfg {
 	const struct dpu_mdss_version *mdss_ver;
@@ -720,6 +721,7 @@ struct dpu_mdss_cfg {
 	const struct dpu_caps *caps;
 
 	const struct dpu_mdp_cfg *mdp;
+	u32 qactive_offset;
 
 	u32 ctl_count;
 	const struct dpu_ctl_cfg *ctl;
