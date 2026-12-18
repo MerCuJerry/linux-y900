@@ -9,6 +9,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
+#include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/power_supply.h>
 #include <linux/property.h>
@@ -102,6 +103,23 @@ enum qcom_battmgr_variant {
 #define WLS_BOOST_EN			6
 
 #define BATTMGR_CHG_CTRL_LIMIT_EN	0x48
+
+/*
+ * Lenovo's charger firmware (LENOVO_CHARGE) uses a private property
+ * namespace on top of the battery-manager GLINK service.  These IDs are
+ * from the device's own qti_battery_charger.ko `lenovo_property_id`
+ * enum, in order: SYSTEM_SUSPEND 0, SYSTEM_RESUME 1, OFFMODE_CHARGE 2,
+ * FG_CHIP 3, CP_0_CHIP 4, CP_1_CHIP 5, USB_INPUT_SUSPEND 6, ...
+ * BATTERY_CHARGE_ENABLE 9.  The stock sysfs attribute named
+ * "charging_enable" maps to property 9 and "input_suspend" to 6.
+ */
+#define LENOVO_INPUT_SUSPEND		6
+#define LENOVO_CHARGING_ENABLE		9
+
+/* GLINK request opcodes for the Lenovo property namespace. */
+#define BATTMGR_LENOVO_PROPERTY_GET	0x60
+#define BATTMGR_LENOVO_PROPERTY_SET	0x61
+
 #define CHARGE_CTRL_START_THR_MIN	50
 #define CHARGE_CTRL_START_THR_MAX	95
 #define CHARGE_CTRL_END_THR_MIN		55
@@ -329,6 +347,15 @@ struct qcom_battmgr {
 
 	bool service_up;
 
+	bool lenovo_charger;
+	bool hold_owned;
+	bool release_pending;
+	bool stopping;
+	struct delayed_work hold_check;
+	u32 lenovo_opcode;
+	u32 lenovo_property;
+	u32 lenovo_value;
+
 	struct qcom_battmgr_info info;
 	struct qcom_battmgr_status status;
 	struct qcom_battmgr_ac ac;
@@ -377,6 +404,212 @@ static int qcom_battmgr_request_property(struct qcom_battmgr *battmgr, int opcod
 	};
 
 	return qcom_battmgr_request(battmgr, &request, sizeof(request));
+}
+
+static int qcom_battmgr_lenovo_request(struct qcom_battmgr *battmgr,
+				       u32 opcode, u32 property, u32 value)
+{
+	int ret;
+
+	lockdep_assert_held(&battmgr->lock);
+
+	if (!READ_ONCE(battmgr->service_up))
+		return -EAGAIN;
+
+	WRITE_ONCE(battmgr->lenovo_property, property);
+	smp_store_release(&battmgr->lenovo_opcode, opcode);
+	ret = qcom_battmgr_request_property(battmgr, opcode, property, value);
+	WRITE_ONCE(battmgr->lenovo_opcode, 0);
+
+	return ret;
+}
+
+/* Caller holds battmgr->lock. */
+static int qcom_battmgr_lenovo_read(struct qcom_battmgr *battmgr,
+				    u32 property, u32 *value)
+{
+	int ret;
+
+	ret = qcom_battmgr_lenovo_request(battmgr, BATTMGR_LENOVO_PROPERTY_GET,
+					  property, 0);
+	if (!ret)
+		*value = battmgr->lenovo_value;
+
+	return ret;
+}
+
+/* Keep these requests out of power_supply's extension and uevent paths.
+ * The firmware accepts only one in-flight request, including telemetry. */
+static int lenovo_status(struct qcom_battmgr *battmgr, u32 *enabled, u32 *suspend)
+{
+	int ret;
+
+	ret = qcom_battmgr_lenovo_read(battmgr, LENOVO_INPUT_SUSPEND, suspend);
+	if (ret)
+		return ret;
+	ret = qcom_battmgr_lenovo_read(battmgr, LENOVO_CHARGING_ENABLE, enabled);
+	if (ret)
+		return ret;
+	if (*enabled > 1 || *suspend > 1)
+		return -ERANGE;
+
+	/* A short unplug can reset charging between two USB_ONLINE polls.
+	 * A confirmed automatic mode ends the old hold, even without our SET.
+	 * A pending watchdog then has nothing to release on the new supply.
+	 */
+	if (*enabled && !*suspend) {
+		battmgr->hold_owned = false;
+		battmgr->release_pending = false;
+	}
+	return 0;
+}
+
+static int lenovo_external_power(struct qcom_battmgr *battmgr)
+{
+	int ret;
+
+	if (!READ_ONCE(battmgr->service_up))
+		return -EAGAIN;
+	ret = qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_GET, USB_ONLINE, 0);
+	if (ret)
+		return ret < 0 ? ret : -EIO;
+	return battmgr->usb.online ? 0 : -ENOLINK;
+}
+
+/* A lost SET reply is ambiguous. Only a confirmed GET clears ownership. */
+static int lenovo_release(struct qcom_battmgr *battmgr)
+{
+	u32 enabled;
+	int ret;
+
+	lockdep_assert_held(&battmgr->lock);
+	if (!battmgr->hold_owned)
+		return -EPERM;
+	battmgr->release_pending = true;
+	ret = qcom_battmgr_lenovo_request(battmgr, BATTMGR_LENOVO_PROPERTY_SET,
+					  LENOVO_CHARGING_ENABLE, 1);
+	if (ret)
+		return ret;
+	ret = qcom_battmgr_lenovo_read(battmgr, LENOVO_CHARGING_ENABLE, &enabled);
+	if (ret || enabled != 1)
+		return ret ?: -EIO;
+	battmgr->hold_owned = false;
+	battmgr->release_pending = false;
+	return 0;
+}
+
+static void lenovo_check_hold(struct work_struct *work)
+{
+	struct qcom_battmgr *battmgr = container_of(to_delayed_work(work),
+						  struct qcom_battmgr, hold_check);
+
+	guard(mutex)(&battmgr->lock);
+	if (battmgr->stopping || !battmgr->hold_owned)
+		return;
+	if (battmgr->release_pending || lenovo_external_power(battmgr)) {
+		if (!lenovo_release(battmgr))
+			return;
+		dev_warn_ratelimited(battmgr->dev, "charging restore awaiting firmware\n");
+	}
+	schedule_delayed_work(&battmgr->hold_check, 5 * HZ);
+}
+
+static ssize_t lenovo_probe_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
+	u32 enabled, suspend;
+	int ret;
+
+	guard(mutex)(&battmgr->lock);
+	ret = lenovo_status(battmgr, &enabled, &suspend);
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "ack %s input_suspend=%u\n",
+			  enabled ? "auto" : "inhibit-charge", suspend);
+}
+static DEVICE_ATTR_ADMIN_RO(lenovo_probe);
+
+static ssize_t lenovo_charge_behaviour_show(struct device *dev,
+					    struct device_attribute *attr, char *buf)
+{
+	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
+	u32 enabled;
+	int ret;
+
+	guard(mutex)(&battmgr->lock);
+	ret = qcom_battmgr_lenovo_read(battmgr, LENOVO_CHARGING_ENABLE, &enabled);
+	if (ret || enabled > 1)
+		return ret ?: -ERANGE;
+	return sysfs_emit(buf, "%s\n", enabled ? "[auto] inhibit-charge" : "auto [inhibit-charge]");
+}
+
+static int lenovo_inhibit(struct qcom_battmgr *battmgr)
+{
+	u32 enabled, suspend;
+	int ret;
+
+	ret = lenovo_external_power(battmgr);
+	if (ret)
+		return ret;
+	/* Check the firmware, not the previous cable's cached ownership. */
+	ret = lenovo_status(battmgr, &enabled, &suspend);
+	if (ret || suspend || !enabled)
+		return ret ?: -EBUSY;
+	battmgr->hold_owned = true;
+	ret = qcom_battmgr_lenovo_request(battmgr, BATTMGR_LENOVO_PROPERTY_SET,
+					  LENOVO_CHARGING_ENABLE, 0);
+	if (!ret)
+		ret = lenovo_status(battmgr, &enabled, &suspend);
+	if (ret || suspend || enabled) {
+		lenovo_release(battmgr);
+		return ret ?: -EIO;
+	}
+	return 0;
+}
+
+static ssize_t lenovo_charge_behaviour_store(struct device *dev,
+					     struct device_attribute *attr,
+					     const char *buf, size_t count)
+{
+	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
+	int ret;
+
+	guard(mutex)(&battmgr->lock);
+	if (battmgr->stopping)
+		return -ESHUTDOWN;
+	if (sysfs_streq(buf, "auto"))
+		ret = lenovo_release(battmgr);
+	else if (sysfs_streq(buf, "inhibit-charge"))
+		ret = lenovo_inhibit(battmgr);
+	else
+		return -EINVAL;
+	if (battmgr->hold_owned)
+		mod_delayed_work(system_wq, &battmgr->hold_check, 5 * HZ);
+	if (ret)
+		return ret;
+	return count;
+}
+static DEVICE_ATTR_ADMIN_RW(lenovo_charge_behaviour);
+
+static struct attribute *lenovo_attrs[] = {
+	&dev_attr_lenovo_probe.attr,
+	&dev_attr_lenovo_charge_behaviour.attr,
+	NULL,
+};
+static const struct attribute_group lenovo_group = {
+	.attrs = lenovo_attrs,
+};
+
+static void lenovo_shutdown(struct auxiliary_device *adev)
+{
+	struct qcom_battmgr *battmgr = auxiliary_get_drvdata(adev);
+
+	if (!battmgr->lenovo_charger)
+		return;
+	guard(mutex)(&battmgr->lock);
+	battmgr->stopping = true;
+	if (battmgr->hold_owned && lenovo_release(battmgr))
+		dev_warn(battmgr->dev, "unable to confirm charger restore at shutdown\n");
 }
 
 static int qcom_battmgr_update_status(struct qcom_battmgr *battmgr)
@@ -1709,14 +1942,54 @@ out_complete:
 	complete(&battmgr->ack);
 }
 
+static void qcom_battmgr_lenovo_callback(struct qcom_battmgr *battmgr,
+					 const struct qcom_battmgr_message *resp,
+					 size_t len)
+{
+	unsigned int opcode = le32_to_cpu(resp->hdr.opcode);
+	size_t payload_len;
+
+	if (len < sizeof(struct pmic_glink_hdr))
+		return;
+
+	if (opcode != smp_load_acquire(&battmgr->lenovo_opcode))
+		return;
+
+	payload_len = len - sizeof(struct pmic_glink_hdr);
+	if (payload_len != sizeof(resp->intval)) {
+		battmgr->error = -ENODATA;
+	} else {
+		if (le32_to_cpu(resp->intval.property) != READ_ONCE(battmgr->lenovo_property))
+			return;
+		battmgr->error = le32_to_cpu(resp->intval.result) ? -EIO : 0;
+		battmgr->lenovo_value = le32_to_cpu(resp->intval.value);
+	}
+
+	complete(&battmgr->ack);
+}
+
 static void qcom_battmgr_callback(const void *data, size_t len, void *priv)
 {
 	const struct pmic_glink_hdr *hdr = data;
 	struct qcom_battmgr *battmgr = priv;
-	unsigned int opcode = le32_to_cpu(hdr->opcode);
+	unsigned int opcode;
+
+	if (len < sizeof(*hdr))
+		return;
+
+	opcode = le32_to_cpu(hdr->opcode);
+
+	if (battmgr->lenovo_charger &&
+	    (opcode == BATTMGR_LENOVO_PROPERTY_GET ||
+	     opcode == BATTMGR_LENOVO_PROPERTY_SET)) {
+		qcom_battmgr_lenovo_callback(battmgr, data, len);
+		return;
+	}
 
 	if (opcode == BATTMGR_NOTIFICATION)
 		qcom_battmgr_notification(battmgr, data, len);
+	else if (READ_ONCE(battmgr->lenovo_opcode))
+		return;
 	else if (battmgr->variant == QCOM_BATTMGR_SC8280XP ||
 		 battmgr->variant == QCOM_BATTMGR_X1E80100)
 		qcom_battmgr_sc8280xp_callback(battmgr, data, len);
@@ -1734,7 +2007,12 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
 	};
 	int ret;
 
+	mutex_lock(&battmgr->lock);
 	ret = qcom_battmgr_request(battmgr, &req, sizeof(req));
+	/* A service restart invalidates a previous hold; never reapply it. */
+	if (battmgr->hold_owned && lenovo_release(battmgr))
+		dev_warn(battmgr->dev, "charger restore pending after reconnect\n");
+	mutex_unlock(&battmgr->lock);
 	if (ret)
 		dev_err(battmgr->dev, "failed to request power notifications\n");
 }
@@ -1744,10 +2022,10 @@ static void qcom_battmgr_pdr_notify(void *priv, int state)
 	struct qcom_battmgr *battmgr = priv;
 
 	if (state == SERVREG_SERVICE_STATE_UP) {
-		battmgr->service_up = true;
+		WRITE_ONCE(battmgr->service_up, true);
 		schedule_work(&battmgr->enable_work);
 	} else {
-		battmgr->service_up = false;
+		WRITE_ONCE(battmgr->service_up, false);
 	}
 }
 
@@ -1781,6 +2059,7 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 		return -ENOMEM;
 
 	battmgr->dev = dev;
+	auxiliary_set_drvdata(adev, battmgr);
 
 	psy_cfg.drv_data = battmgr;
 	psy_cfg.fwnode = dev_fwnode(&adev->dev);
@@ -1864,7 +2143,16 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 	if (IS_ERR(battmgr->client))
 		return PTR_ERR(battmgr->client);
 
+	battmgr->lenovo_charger = of_machine_is_compatible("lenovo,y900");
 	pmic_glink_client_register(battmgr->client);
+
+	if (battmgr->lenovo_charger) {
+		ret = devm_delayed_work_autocancel(dev, &battmgr->hold_check, lenovo_check_hold);
+		if (!ret)
+			ret = devm_device_add_group(dev, &lenovo_group);
+		if (ret)
+			dev_warn(dev, "Lenovo charge control unavailable: %d\n", ret);
+	}
 
 	return 0;
 }
@@ -1878,6 +2166,8 @@ MODULE_DEVICE_TABLE(auxiliary, qcom_battmgr_id_table);
 static struct auxiliary_driver qcom_battmgr_driver = {
 	.name = "pmic_glink_power_supply",
 	.probe = qcom_battmgr_probe,
+	.remove = lenovo_shutdown,
+	.shutdown = lenovo_shutdown,
 	.id_table = qcom_battmgr_id_table,
 };
 
