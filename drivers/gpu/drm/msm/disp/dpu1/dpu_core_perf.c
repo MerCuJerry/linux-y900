@@ -11,6 +11,7 @@
 #include <linux/sort.h>
 #include <linux/clk.h>
 #include <linux/bitmap.h>
+#include <linux/y900_trace.h>
 
 #include "dpu_kms.h"
 #include "dpu_trace.h"
@@ -197,10 +198,26 @@ int dpu_core_perf_crtc_check(struct drm_crtc *crtc,
 
 	dpu_core_perf_aggregate(crtc->dev, dpu_crtc_get_client_type(crtc), &perf);
 
+	/*
+	 * aggregate() reads tmp_crtc->state, i.e. the *old* state for the crtc
+	 * being validated.  Swap that stale contribution for the value we just
+	 * computed for the new state.
+	 */
+	if (crtc->enabled && crtc->state) {
+		struct dpu_crtc_state *y900_old = to_dpu_crtc_state(crtc->state);
+
+		perf.bw_ctl -= y900_old->new_perf.bw_ctl;
+		perf.bw_ctl += dpu_cstate->new_perf.bw_ctl;
+		perf.max_per_pipe_ib = max(perf.max_per_pipe_ib,
+					    dpu_cstate->new_perf.max_per_pipe_ib);
+	}
+
 	/* convert bandwidth to kb */
 	bw = DIV_ROUND_UP_ULL(perf.bw_ctl, 1000);
 	DRM_DEBUG_ATOMIC("calculated bandwidth=%uk\n", bw);
 
+	y900_pr("Y900BWCHK crtc%d bw=%u thr=%u\n", crtc->base.id, bw,
+	       kms->perf.perf_cfg->max_bw_high);
 	threshold = kms->perf.perf_cfg->max_bw_high;
 
 	DRM_DEBUG_ATOMIC("final threshold bw limit = %d\n", threshold);
