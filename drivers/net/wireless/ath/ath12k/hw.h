@@ -161,6 +161,7 @@ struct ath12k_hw_params {
 		size_t cal_offset;
 		enum ath12k_m3_fw_loaders m3_loader;
 		bool download_aux_ucode:1;
+		bool board_api1_only:1;
 	} fw;
 
 	u8 max_radios;
