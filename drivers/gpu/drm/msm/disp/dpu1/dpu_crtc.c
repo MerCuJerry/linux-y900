@@ -1418,6 +1418,17 @@ static void dpu_crtc_disable(struct drm_crtc *crtc,
 	pm_runtime_put_sync(crtc->dev->dev);
 }
 
+/*
+ * The bootloader leaves the panel running, so the first fbdev commit is
+ * normally a fastset (mode_changed == 0).  That skips
+ * drm_atomic_helper_commit_modeset_enables(), and with it the encoder
+ * atomic_mode_set()/atomic_enable() pair that programs the DSI timing and
+ * the DSC merge topology.  Force exactly one full modeset on the first
+ * commit that has an encoder attached, while the bootloader's video stream
+ * is still alive and panel init commands can complete.
+ */
+static bool y900_first_modeset_pending = true;
+
 static void dpu_crtc_enable(struct drm_crtc *crtc,
 		struct drm_atomic_commit *state)
 {
@@ -1446,6 +1457,12 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 
 	trace_dpu_crtc_enable(DRMID(crtc), true, dpu_crtc);
 	dpu_crtc->enabled = true;
+
+	if (y900_first_modeset_pending && crtc->state->encoder_mask) {
+		y900_first_modeset_pending = false;
+		y900_pr("Y900FIRST full modeset committed encoder_mask=%#x\n",
+		       crtc->state->encoder_mask);
+	}
 
 	if (!old_crtc_state->self_refresh_active) {
 		drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
@@ -1756,8 +1773,10 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
 
 	const struct drm_plane_state *pstate;
 	struct drm_plane *plane;
+	struct drm_encoder *encoder;
 
 	int rc = 0;
+	bool force_modeset = false;
 
 	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
 	struct dpu_kms *kms = _dpu_crtc_get_kms(crtc);
@@ -1782,6 +1801,18 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
 	    (crtc_state->color_mgmt_changed || drm_atomic_crtc_needs_modeset(crtc_state)) &&
 	    kms->lutdma && !dpu_lutdma_ready(kms->lutdma))
 		return -EIO;
+	drm_for_each_encoder_mask(encoder, crtc->dev, crtc_state->encoder_mask)
+		if (dpu_encoder_get_intf_mode(encoder) == INTF_MODE_VIDEO) {
+			force_modeset = true;
+			break;
+		}
+
+	if (crtc_state->enable && force_modeset && y900_first_modeset_pending) {
+		crtc_state->mode_changed = true;
+		y900_pr("Y900FIRST force full modeset encoder_mask=%#x\n",
+		       crtc_state->encoder_mask);
+	}
+
 	y900_pr("Y900CHK enter mode_changed=%d conn=%d active=%d\n",
 	       crtc_state->mode_changed, crtc_state->connectors_changed,
 	       crtc_state->active);
