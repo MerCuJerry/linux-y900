@@ -25,6 +25,9 @@
 struct msm_kms_funcs {
 	/* hw initialization: */
 	int (*hw_init)(struct msm_kms *kms);
+	/* Returns true when KMS converts the fixed-panel signal internally. */
+	bool (*init_output_color)(struct msm_kms *kms, struct drm_connector *connector,
+				 const struct device_node *panel);
 	/* irq handling: */
 	void (*irq_preinstall)(struct msm_kms *kms);
 	int (*irq_postinstall)(struct msm_kms *kms);

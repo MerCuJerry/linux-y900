@@ -7,9 +7,11 @@
 
 #include <linux/aperture.h>
 #include <linux/kthread.h>
+#include <linux/of.h>
 #include <linux/sched/mm.h>
 #include <uapi/linux/sched/types.h>
 
+#include <drm/drm_connector.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_mode_config.h>
 #include <drm/drm_vblank.h>
@@ -269,6 +271,8 @@ int msm_drm_kms_init(struct device *dev, const struct drm_driver *drv)
 	struct drm_device *ddev = priv->dev;
 	struct msm_kms *kms = priv->kms;
 	struct drm_crtc *crtc;
+	struct drm_connector *connector;
+	struct drm_connector_list_iter conn_iter;
 	int ret;
 
 	/* the fw fb could be anywhere in memory */
@@ -335,6 +339,27 @@ int msm_drm_kms_init(struct device *dev, const struct drm_driver *drv)
 	}
 
 	drm_mode_config_reset(ddev);
+
+	/*
+	 * Connector state only exists after drm_mode_config_reset(), so the
+	 * EDID/color-depth/HDR properties have to be attached here rather
+	 * than from msm_dsi_manager_connector_init().
+	 */
+	drm_connector_list_iter_begin(ddev, &conn_iter);
+	drm_for_each_connector_iter(connector, &conn_iter) {
+		struct device_node *panel;
+
+		if (connector->connector_type != DRM_MODE_CONNECTOR_DSI ||
+		    !connector->state || !kms->funcs->init_output_color)
+			continue;
+
+		panel = of_find_compatible_node(NULL, NULL, "lenovo,y900-boe-nt36536e");
+		if (panel && of_device_is_available(panel) &&
+		    !kms->funcs->init_output_color(kms, connector, panel))
+			drm_warn(ddev, "Y900 color pipeline unavailable; keeping SDR\n");
+		of_node_put(panel);
+	}
+	drm_connector_list_iter_end(&conn_iter);
 
 	return 0;
 

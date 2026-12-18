@@ -210,6 +210,7 @@ struct dpu_crtc_state {
 
 	bool bw_control;
 	bool bw_split_vote;
+	unsigned int output_color_mode;
 	struct drm_rect lm_bounds[MAX_CHANNELS_PER_CRTC];
 
 	uint64_t input_fence_timeout_ns;

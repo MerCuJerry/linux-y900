@@ -91,6 +91,7 @@ struct dpu_kms {
 	struct dpu_hw_mdp *hw_mdp;
 
 	bool has_danger_ctrl;
+	struct dpu_output_color *output_color;
 
 	struct platform_device *pdev;
 	bool rpm_enabled;
