@@ -1127,12 +1127,70 @@ static const enum power_supply_property sm8350_usb_props[] = {
 	POWER_SUPPLY_PROP_USB_TYPE,
 };
 
+/*
+ * Android's charger HAL raises the input current limit through the USB
+ * power supply (BATTMGR_USB_PROPERTY_SET/USB_INPUT_CURR_LIMIT).  Expose the
+ * same knob so a port that really can supply more than the default SDP
+ * current can be used while the system is running.
+ */
+static int qcom_battmgr_usb_is_writeable(struct power_supply *psy,
+					 enum power_supply_property psp)
+{
+	switch (psp) {
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int qcom_battmgr_usb_set_property(struct power_supply *psy,
+					 enum power_supply_property psp,
+					 const union power_supply_propval *val)
+{
+	struct qcom_battmgr *battmgr = power_supply_get_drvdata(psy);
+	int prop, ret;
+
+	if (!battmgr->service_up)
+		return -EAGAIN;
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		prop = USB_INPUT_CURR_LIMIT;
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		prop = USB_CURR_MAX;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (val->intval < 0)
+		return -EINVAL;
+
+	mutex_lock(&battmgr->lock);
+	ret = qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_SET,
+					    prop, val->intval);
+	mutex_unlock(&battmgr->lock);
+	if (!ret) {
+		if (prop == USB_INPUT_CURR_LIMIT)
+			battmgr->usb.current_limit = val->intval;
+		else
+			battmgr->usb.current_max = val->intval;
+	}
+
+	return ret;
+}
+
 static const struct power_supply_desc sm8350_usb_psy_desc = {
 	.name = "qcom-battmgr-usb",
 	.type = POWER_SUPPLY_TYPE_USB,
 	.properties = sm8350_usb_props,
 	.num_properties = ARRAY_SIZE(sm8350_usb_props),
 	.get_property = qcom_battmgr_usb_get_property,
+	.set_property = qcom_battmgr_usb_set_property,
+	.property_is_writeable = qcom_battmgr_usb_is_writeable,
 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 		     BIT(POWER_SUPPLY_USB_TYPE_SDP)     |
 		     BIT(POWER_SUPPLY_USB_TYPE_DCP)     |
