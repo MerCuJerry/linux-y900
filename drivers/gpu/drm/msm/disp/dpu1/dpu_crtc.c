@@ -8,6 +8,7 @@
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
 #include <linux/sort.h>
+#include <linux/y900_trace.h>
 #include <linux/debugfs.h>
 #include <linux/ktime.h>
 #include <linux/bits.h>
@@ -1037,6 +1038,20 @@ static int _dpu_crtc_wait_for_frame_done(struct drm_crtc *crtc)
 	return rc;
 }
 
+/* Like msm-next 656e6073024e, count before the first encoder can signal
+ * frame-done. The completion must be reset before that IRQ, too.
+ */
+static void dpu_crtc_begin_frame(struct drm_crtc *crtc)
+{
+	struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
+
+	reinit_completion(&dpu_crtc->frame_done_comp);
+	if (atomic_inc_return(&dpu_crtc->frame_pending) == 1)
+		DRM_DEBUG_ATOMIC("crtc%d first commit\n", crtc->base.id);
+	else
+		DRM_DEBUG_ATOMIC("crtc%d commit\n", crtc->base.id);
+}
+
 static int dpu_crtc_kickoff_clone_mode(struct drm_crtc *crtc)
 {
 	struct drm_encoder *encoder;
@@ -1061,6 +1076,7 @@ static int dpu_crtc_kickoff_clone_mode(struct drm_crtc *crtc)
 	dpu_encoder_prepare_for_kickoff(rt_encoder);
 
 	dpu_vbif_clear_errors(dpu_kms);
+	dpu_crtc_begin_frame(crtc);
 
 	/*
 	 * Kickoff real time encoder last as it's the encoder that
@@ -1118,6 +1134,7 @@ void dpu_crtc_commit_kickoff(struct drm_crtc *crtc)
 			dpu_encoder_prepare_for_kickoff(encoder);
 
 		dpu_vbif_clear_errors(dpu_kms);
+		dpu_crtc_begin_frame(crtc);
 
 		drm_for_each_encoder_mask(encoder, crtc->dev,
 				crtc->state->encoder_mask) {
@@ -1126,15 +1143,7 @@ void dpu_crtc_commit_kickoff(struct drm_crtc *crtc)
 		}
 	}
 
-	if (atomic_inc_return(&dpu_crtc->frame_pending) == 1) {
-		/* acquire bandwidth and other resources */
-		DRM_DEBUG_ATOMIC("crtc%d first commit\n", crtc->base.id);
-	} else
-		DRM_DEBUG_ATOMIC("crtc%d commit\n", crtc->base.id);
-
 	dpu_crtc->play_count++;
-
-	reinit_completion(&dpu_crtc->frame_done_comp);
 
 end:
 	DPU_ATRACE_END("crtc_commit");
