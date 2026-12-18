@@ -134,4 +134,6 @@ struct dpu_hw_intf *dpu_hw_intf_init(struct drm_device *dev,
 				     void __iomem *addr,
 				     const struct dpu_mdss_version *mdss_rev);
 
+void dpu_hw_intf_log_state(struct dpu_hw_intf *intf, const char *stage);
+
 #endif /*_DPU_HW_INTF_H */

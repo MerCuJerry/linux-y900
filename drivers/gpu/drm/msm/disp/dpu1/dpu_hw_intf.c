@@ -101,6 +101,32 @@
 #define INTF_CFG2_DCE_DATA_COMPRESS     BIT(12)
 
 
+/* Bounded SM8750 first-kickoff diagnostic; caller owns active clocks. */
+void dpu_hw_intf_log_state(struct dpu_hw_intf *intf, const char *stage)
+{
+	struct dpu_hw_blk_reg_map *hw = &intf->hw;
+
+	pr_info("DISPLAY_ROUTE intf stage=%s id=%d mux=%#x sync=%#x en=%#x cfg=%#x cfg2=%#x format=%#x\n",
+		stage, intf->idx - INTF_0,
+		DPU_REG_READ(hw, INTF_MUX),
+		DPU_REG_READ(hw, INTF_DPU_SYNC_CTRL),
+		DPU_REG_READ(hw, INTF_TIMING_ENGINE_EN),
+		DPU_REG_READ(hw, INTF_CONFIG),
+		DPU_REG_READ(hw, INTF_CONFIG2),
+		DPU_REG_READ(hw, INTF_PANEL_FORMAT));
+	pr_info("DISPLAY_ROUTE intf_timing stage=%s id=%d hsync=%#x vsync=%#x display_h=%#x data_h=%#x\n",
+		stage, intf->idx - INTF_0,
+		DPU_REG_READ(hw, INTF_HSYNC_CTL),
+		DPU_REG_READ(hw, INTF_VSYNC_PERIOD_F0),
+		DPU_REG_READ(hw, INTF_DISPLAY_HCTL),
+		DPU_REG_READ(hw, INTF_DISPLAY_DATA_HCTL));
+	pr_info("DISPLAY_ROUTE intf_count stage=%s id=%d status=%#x frame=%u line=%u\n",
+		stage, intf->idx - INTF_0,
+		DPU_REG_READ(hw, INTF_STATUS),
+		DPU_REG_READ(hw, INTF_FRAME_COUNT),
+		DPU_REG_READ(hw, INTF_LINE_COUNT));
+}
+
 static void dpu_hw_intf_setup_timing_engine(struct dpu_hw_intf *intf,
 		const struct dpu_hw_intf_timing_params *p,
 		const struct msm_format *fmt)
