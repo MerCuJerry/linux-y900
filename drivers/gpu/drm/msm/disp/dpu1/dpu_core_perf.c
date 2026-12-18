@@ -95,6 +95,11 @@ static u64 _dpu_core_perf_calc_clk(const struct dpu_perf_cfg *perf_cfg,
 	mode = &state->adjusted_mode;
 
 	mode_clk = (u64)mode->vtotal * mode->hdisplay * drm_mode_vrefresh(mode);
+	/* Mixers process horizontal parts concurrently. Plane clocks below
+	 * are already per pipe and must not be divided a second time.
+	 */
+	mode_clk = DIV_ROUND_UP_ULL(mode_clk,
+				  max(1U, dpu_crtc_get_num_lm(state)));
 
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		pstate = to_dpu_plane_state(plane->state);
