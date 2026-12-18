@@ -4,6 +4,7 @@
  */
 
 #include "dsi.h"
+#include <linux/y900_trace.h>
 
 #include <drm/drm_panel.h>
 
@@ -135,6 +136,10 @@ static int dsi_bind(struct device *dev, struct device *master, void *data)
 		if (IS_ERR(ext_bridge))
 			return PTR_ERR(ext_bridge);
 
+		y900_dev_info(&msm_dsi->pdev->dev,
+			 "Y900BRIDGE next=%ps get_modes=%ps name=%s\n",
+			 ext_bridge, ext_bridge->funcs->get_modes,
+			 ext_bridge->of_node ? ext_bridge->of_node->name : "-");
 		msm_dsi->next_bridge = ext_bridge;
 	}
 
