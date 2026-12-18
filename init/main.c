@@ -113,6 +113,17 @@
 #include <asm/io.h>
 #include <asm/setup.h>
 #include <asm/sections.h>
+#include <linux/y900_trace.h>
+
+int y900_tracing;
+static int __init y900_trace_setup(char *str)
+{
+	if (kstrtouint(str, 0, &y900_tracing))
+		y900_tracing = 0;
+	return 0;
+}
+early_param("y900.trace", y900_trace_setup);
+EXPORT_SYMBOL_GPL(y900_tracing);
 #include <asm/cacheflush.h>
 
 #define CREATE_TRACE_POINTS
