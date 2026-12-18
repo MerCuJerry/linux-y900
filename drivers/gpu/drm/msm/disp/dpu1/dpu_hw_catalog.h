@@ -78,10 +78,13 @@ enum {
  * DSPP sub-blocks
  * @DPU_DSPP_PCC             Panel color correction block
  * @DPU_DSPP_GC              Gamma correction block
+ * @DPU_DSPP_IGC             Inverse gamma correction block
  */
 enum {
 	DPU_DSPP_PCC = 0x1,
 	DPU_DSPP_GC,
+	DPU_DSPP_IGC,
+	DPU_DSPP_GAMUT,
 	DPU_DSPP_MAX
 };
 
@@ -333,10 +336,13 @@ struct dpu_lm_sub_blks {
  * struct dpu_dspp_sub_blks: Information of DSPP block
  * @pcc: pixel color correction block
  * @gc: gamma correction block
+ * @igc: inverse gamma correction block
  */
 struct dpu_dspp_sub_blks {
 	struct dpu_pp_blk pcc;
 	struct dpu_pp_blk gc;
+	struct dpu_pp_blk igc;
+	struct dpu_pp_blk gamut;
 };
 
 struct dpu_pingpong_sub_blks {
@@ -715,12 +721,22 @@ struct dpu_perf_cfg {
  * @vig_formats        Supported formats for vig pipe
  * @qactive_offset     QACTIVE override register relative to MDP, or zero
  */
+struct dpu_lutdma_cfg {
+	u32 version;
+	u32 db_base;
+	u32 xin_id;
+	enum dpu_clk_ctrl_type clk_ctrl;
+	u32 read_ot_limit;
+	u8 qos[8];
+};
+
 struct dpu_mdss_cfg {
 	const struct dpu_mdss_version *mdss_ver;
 
 	const struct dpu_caps *caps;
 
 	const struct dpu_mdp_cfg *mdp;
+	const struct dpu_lutdma_cfg *lutdma;
 	u32 qactive_offset;
 
 	u32 ctl_count;
