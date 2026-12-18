@@ -34,22 +34,28 @@ struct dpu_hw_pcc_cfg {
 };
 
 #define DPU_GAMMA_LUT_SIZE 1024
+#define DPU_GCV2_GAMMA_LUT_SIZE 65536
 #define PGC_TBL_LEN 512
+#define PGC_TBL_LEN_EXTENDED 128
 #define PGC_8B_ROUND BIT(0)
+#define PGC_HIGH_PRECISION BIT(1)
 
 /**
  * struct dpu_hw_gc_lut - gc lut feature structure
  * @flags: flags for the feature values can be:
  *         - PGC_8B_ROUND
+ *         - PGC_HIGH_PRECISION
  * @c0: color0 component lut
  * @c1: color1 component lut
  * @c2: color2 component lut
+ * @extended: dark-range samples for each channel, packed like the main LUT
  */
 struct dpu_hw_gc_lut {
 	__u64 flags;
 	__u32 c0[PGC_TBL_LEN];
 	__u32 c1[PGC_TBL_LEN];
 	__u32 c2[PGC_TBL_LEN];
+	__u32 extended[3][PGC_TBL_LEN_EXTENDED];
 };
 
 /**
