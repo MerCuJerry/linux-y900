@@ -42,19 +42,13 @@ jobs:
             exit 1
           fi
 
-      - name: Download kernel source
-        run: |
-          set -euo pipefail
-          if ! curl -LfsS --retry 3 "https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/${GITHUB_SHA}" -o /tmp/source.tar.gz; then
-            rm -f /tmp/source.tar.gz
-            git clone --depth 1 --branch y900/loom10 "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/loom10-src
-            mkdir -p /tmp/loom10-src-root
-            (cd /tmp/loom10-src && tar --exclude=.git -cf - .) | tar -xf - -C /tmp/loom10-src-root
-            cp -a /tmp/loom10-src-root/. .
-          else
-            tar -xzf /tmp/source.tar.gz --strip-components=1
-          fi
-          test -x y900/build-kernel.sh
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify kernel build script
+        run: test -x y900/build-kernel.sh
 
       - name: Checkout y900-porting release helpers
         uses: actions/checkout@v4
