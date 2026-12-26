@@ -23,11 +23,13 @@
 #include "aw88395/aw88395_device.h"
 #include "aw_monitor_core.h"
 
+/* Optional q6apm sink. decl only: q6apm may be absent, so use symbol_get. */
+void tb522fu_sp_vmax(u32 ch, u32 vmax);
+
 static bool aw88461_monitor_enable = true;
 module_param_named(monitor, aw88461_monitor_enable, bool, 0444);
-MODULE_PARM_DESC(monitor, "Enable ACF monitor with ipeak/gain derating and speaker_group safety (default 1)");
+MODULE_PARM_DESC(monitor, "Enable factory ACF temperature/VBAT ipeak and gain derating (default 1)");
 
-/* Sampled only while muted, before powering up. Never touch live gain. */
 static unsigned int continuous_iv_mask;
 module_param(continuous_iv_mask, uint, 0400);
 MODULE_PARM_DESC(continuous_iv_mask, "Disable PSM on selected channels for the next playback");
@@ -42,6 +44,7 @@ MODULE_PARM_DESC(continuous_iv_mask, "Disable PSM on selected channels for the n
 #define AW88461_TEMP		0x22
 #define AW88461_VBAT		0x21
 #define AW88461_NGCTRL3		0x5e
+#define AW88461_CHANNELS		6
 #define AW88461_CHIP_ID		0x2308
 #define AW88461_SOFT_RESET	0x55aa
 #define AW88461_PWDN		BIT(0)
@@ -75,10 +78,12 @@ struct aw88461 {
 	bool mon_last_valid;
 	bool mon_running;
 	bool mon_failed;
-	u16 mon_gain;			/* attenuation floor, 0..1023 or AWM_GAIN_NONE */
-	u16 ipeak_ceiling;		/* static profile BSTCTRL2[15:12] */
+	u16 mon_gain;
+	u16 ipeak_ceiling;
 	bool ipeak_ceiling_valid;
 	bool mon_vmax_logged;
+	u32 last_vmax;
+	bool last_vmax_valid;
 	unsigned int volume;
 	unsigned int volume_limit;
 	unsigned int profile_volume;
@@ -87,7 +92,6 @@ struct aw88461 {
 	bool enabled;
 	bool running;
 	bool powered;
-	bool muted_ready;
 	bool faulted;
 	bool reset_deasserted;
 	bool tdm;
@@ -130,11 +134,6 @@ static int aw88461_set_volume(struct aw88461 *amp, unsigned int attenuation)
 				  AW88461_VOLUME, min(attenuation, 1023U));
 }
 
-static unsigned int aw88461_effective_att_for(struct aw88461 *amp,
-					      unsigned int volume);
-
-#include "speaker_group.h"
-
 static int aw88461_fade(struct aw88461 *amp, int from, int to,
 			unsigned int delay_us)
 {
@@ -163,18 +162,19 @@ static unsigned int aw88461_effective_att_for(struct aw88461 *amp,
 
 static unsigned int aw88461_effective_att(struct aw88461 *amp)
 {
-	return aw88461_effective_att_for(amp, min(amp->volume, SP_BASE));
+	return aw88461_effective_att_for(amp, amp->volume);
 }
 
 /*
- * ACF monitor with ipeak/gain derating, combined with speaker_group high-mode
- * safety.  The monitor runs only after a successful start and is cancelled on
- * DAPM/PCM stop, driver removal or PM suspend; sysfs reads a cached snapshot.
+ * Stock AW882XX kernel monitor: ACF temperature/VBAT tables apply an ipeak
+ * ceiling and a gain floor. VMAX is forwarded asynchronously to q6apm's
+ * stock SP_RX setParam lane when present (the vendor kernel VMAX builder
+ * is a no-op; userspace PAL normally owns this write path). Without the
+ * q6apm sink it stays log-only.
  */
 static void aw88461_monitor_stop(struct aw88461 *amp)
 {
 	WRITE_ONCE(amp->mon_running, false);
-	/* Callers hold amp->lock; the work observes mon_running == false. */
 	cancel_delayed_work(&amp->mon_work);
 }
 
@@ -186,19 +186,25 @@ static void aw88461_monitor_start(struct aw88461 *amp)
 		return;
 	WRITE_ONCE(amp->mon_running, true);
 	amp->mon_errors = 0;
-	/*
-	 * The first real sample was taken while muted.  Run the active
-	 * derating pass immediately after unmute, then every monitor_time.
-	 */
+	/* A new playback owns a new SP_RX graph; resend the current VMAX.
+	 * Keep skip-zero for the first VMAX=0 (the graph default is base). */
+	amp->last_vmax_valid = false;
 	mod_delayed_work(system_wq, &amp->mon_work, 0);
 }
 
 static void aw88461_dsp_write_vmax(struct aw88461 *amp, u32 vmax)
 {
+	typeof(&tb522fu_sp_vmax) send = symbol_get(tb522fu_sp_vmax);
+
+	if (send) {
+		send(amp->aw_dev.channel, vmax);
+		symbol_put(tb522fu_sp_vmax);
+	}
 	if (!amp->mon_vmax_logged) {
 		dev_info(amp->aw_dev.dev,
-			 "ACF monitor requests VMAX=0x%08x; stock aw882xx message writer has no transport; left unapplied (ipeak/gain active)\n",
-			 vmax);
+			 "ACF monitor VMAX=0x%08x %s\n", vmax,
+			 send ? "forwarded to q6apm SP_RX setParam path" :
+				"left log-only (q6apm VMAX sink absent)");
 		amp->mon_vmax_logged = true;
 	}
 }
@@ -210,14 +216,8 @@ static void aw88461_monitor_work(struct work_struct *work)
 	struct regmap *map = amp->aw_dev.regmap;
 	struct awm_result r;
 	unsigned int sysst = 0, sysctrl = 0, temp = 0, vbat = 0, cur;
-	bool bypass = false;
 	int ret;
 
-	/*
-	 * The sampler takes amp->lock, so it cannot overlap a DAPM power
-	 * transition or a devm teardown.  stop() holds this lock and uses the
-	 * non-sync cancel; devm/PM cancel synchronously only outside it.
-	 */
 	guard(mutex)(&amp->lock);
 	if (!READ_ONCE(amp->mon_running) || amp->mon_failed ||
 	    !amp->mon_cfg.valid)
@@ -270,7 +270,6 @@ static void aw88461_monitor_work(struct work_struct *work)
 		if (!amp->ipeak_ceiling_valid) {
 			dev_warn_once(amp->aw_dev.dev,
 				      "monitor ipeak skipped: static ceiling unknown\n");
-			bypass = true;
 		} else {
 			if (target > amp->ipeak_ceiling)
 				target = amp->ipeak_ceiling;
@@ -279,38 +278,34 @@ static void aw88461_monitor_work(struct work_struct *work)
 				goto monitor_error;
 			if ((cur & AWM_IPEAK_MASK) != target) {
 				ret = regmap_update_bits(map, AW88461_BSTCTRL2,
-							 AWM_IPEAK_MASK,
-							 target);
+							 AWM_IPEAK_MASK, target);
 				if (ret)
 					goto monitor_error;
 			}
-			if (target != amp->ipeak_ceiling)
-				bypass = true;
 		}
 	}
 
 	if (r.gain != AWM_GAIN_NONE && r.gain <= 1023) {
-		unsigned int level = aw_level();
-
 		amp->mon_gain = r.gain;
 		ret = regmap_read(map, AW88461_SYSCTRL2, &cur);
 		if (ret)
 			goto monitor_error;
 		if ((cur & AW88461_VOLUME) !=
-		    aw88461_effective_att_for(amp, level)) {
+		    aw88461_effective_att(amp)) {
 			ret = aw88461_set_volume(amp,
-						 aw88461_effective_att_for(amp, level));
+						 aw88461_effective_att(amp));
 			if (ret)
 				goto monitor_error;
 		}
-		if (r.gain != 0)
-			bypass = true;
 	}
 
-	if (r.vmax != AWM_VMAX_NONE && r.vmax != 0)
-		aw88461_dsp_write_vmax(amp, r.vmax);
-	if (bypass)
-		aw_monitor_bypass_high();
+	if (r.vmax != AWM_VMAX_NONE &&
+	    (!amp->last_vmax_valid || amp->last_vmax != r.vmax)) {
+		if (r.vmax != 0 || amp->last_vmax_valid)
+			aw88461_dsp_write_vmax(amp, r.vmax);
+		amp->last_vmax = r.vmax;
+		amp->last_vmax_valid = true;
+	}
 
 reschedule:
 	if (READ_ONCE(amp->mon_running))
@@ -325,7 +320,6 @@ monitor_error:
 	dev_err(amp->aw_dev.dev,
 		"monitor disabled after error %d; audio path unchanged, no reset\n",
 		ret);
-	aw_monitor_bypass_high();
 }
 
 static ssize_t monitor_state_show(struct device *dev,
@@ -345,7 +339,7 @@ static ssize_t monitor_state_show(struct device *dev,
 	last = amp->mon_last;
 	n += scnprintf(buf + n, PAGE_SIZE - n,
 		       "channel=%u powered=%u enabled=%u running=%u faulted=%u "
-		       "telemetry_running=%u telemetry_failed=%u acf_valid=%u "
+		       "monitor_running=%u monitor_failed=%u acf_valid=%u "
 		       "monitor_time=%u monitor_count=%u enable=0x%x "
 		       "raw_temp=0x%x raw_vbat=0x%x last_valid=%u "
 		       "ipeak=0x%x gain=0x%x vmax=0x%x "
@@ -376,13 +370,11 @@ static ssize_t monitor_state_show(struct device *dev,
 
 static DEVICE_ATTR_RO(monitor_state);
 
-static void aw88461_remove_telemetry_file(void *data)
+static void aw88461_remove_monitor_file(void *data)
 {
 	struct aw88461 *amp = data;
 
 	device_remove_file(&amp->aw_dev.i2c->dev, &dev_attr_monitor_state);
-	device_remove_file(&amp->aw_dev.i2c->dev, &dev_attr_speaker_guard);
-	device_remove_file(&amp->aw_dev.i2c->dev, &dev_attr_speaker_entry);
 }
 
 static int aw88461_pm_suspend(struct device *dev)
@@ -391,16 +383,9 @@ static int aw88461_pm_suspend(struct device *dev)
 
 	if (!amp)
 		return 0;
-	/*
-	 * No main lock is held here: disable/start-work synchronization must
-	 * not wait on a work item that would need the same lock.  The monitor
-	 * work itself takes amp->lock, so the synchronous monitor cancel is
-	 * safe after the start work has been disabled and drained.
-	 */
 	WRITE_ONCE(amp->mon_running, false);
 	disable_work_sync(&amp->start_work);
 	cancel_delayed_work_sync(&amp->mon_work);
-	aw_cut("suspend");
 	return 0;
 }
 
@@ -410,7 +395,6 @@ static int aw88461_pm_resume(struct device *dev)
 
 	if (!amp)
 		return 0;
-	/* Re-enable only; no I2C and no monitor until the next PCM start. */
 	enable_work(&amp->start_work);
 	return 0;
 }
@@ -443,7 +427,6 @@ static int aw88461_stop(struct aw88461 *amp)
 	int ret;
 
 	aw88461_monitor_stop(amp);
-	amp->muted_ready = false;
 	if (!amp->powered)
 		return 0;
 	amp->powered = false;
@@ -489,7 +472,7 @@ static int aw88461_start(struct aw88461 *amp)
 		return -EIO;
 	if (amp->powered || !aw88461_active(amp))
 		return 0;
-	if (amp->aw_dev.channel < 6 &&
+	if (amp->aw_dev.channel < AW88461_CHANNELS &&
 	    (READ_ONCE(continuous_iv_mask) & BIT(amp->aw_dev.channel)))
 		psm = 0;
 	ret = regmap_update_bits(map, AW88461_SYSCTRL2, AW88461_PSM_EN, psm);
@@ -537,9 +520,14 @@ static int aw88461_start(struct aw88461 *amp)
 				 amp->profile_txen);
 	if (ret)
 		goto stop;
-	ret = aw_prepare_muted(amp);
+	ret = regmap_update_bits(map, AW88461_SYSCTRL,
+				 AW88461_HMUTE | AW88461_ULS_HMUTE, 0);
 	if (ret)
 		goto stop;
+	ret = aw88461_fade(amp, 1023, aw88461_effective_att(amp), 100);
+	if (ret)
+		goto stop;
+	aw88461_monitor_start(amp);
 	return 0;
 stop:
 	return aw88461_fault(amp, ret);
@@ -753,13 +741,11 @@ static int aw88461_trigger(struct snd_pcm_substream *substream, int cmd,
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_RESUME:
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
-		atomic_long_cmpxchg(&trigger_time, 0, jiffies);
 		WRITE_ONCE(amp->running, true);
 		break;
 	case SNDRV_PCM_TRIGGER_STOP:
 	case SNDRV_PCM_TRIGGER_SUSPEND:
 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
-		atomic_set(&stopped, 1);
 		WRITE_ONCE(amp->running, false);
 		break;
 	default:
@@ -824,22 +810,17 @@ static int aw88461_volume_put(struct snd_kcontrol *kcontrol,
 
 	if (volume < 0 || volume > amp->volume_limit)
 		return -EINVAL;
-	guard(mutex)(&group_lock);
+	guard(mutex)(&amp->lock);
 	if (amp->volume == volume)
 		return READ_ONCE(amp->faulted) ? -EIO : 0;
-	aw_drop_locked("mixer", false);
-	guard(mutex)(&amp->lock);
 	if (amp->faulted)
 		return -EIO;
+	amp->volume = volume;
 	if (amp->powered) {
-		unsigned int level = min((unsigned int)volume, SP_BASE);
-
-		ret = aw88461_set_volume(amp,
-					 aw88461_effective_att_for(amp, level));
+		ret = aw88461_set_volume(amp, aw88461_effective_att(amp));
 		if (ret)
 			return aw88461_fault(amp, ret);
 	}
-	amp->volume = volume;
 	return 1;
 }
 
@@ -866,7 +847,6 @@ static int aw88461_event(struct snd_soc_dapm_widget *w,
 		return 0;
 	}
 	WRITE_ONCE(amp->enabled, false);
-	aw_cut("dapm");
 	cancel_work_sync(&amp->start_work);
 	guard(mutex)(&amp->lock);
 	return aw88461_stop(amp);
@@ -877,23 +857,10 @@ static void aw88461_start_work(struct work_struct *work)
 	struct aw88461 *amp = container_of(work, struct aw88461, start_work);
 	int ret;
 
-	/* An old stop worker can wake after the next FE prepare. Decide
-	 * under the same lock that clears stopped for the new generation. */
-	if (atomic_read(&stopped)) {
-		guard(mutex)(&group_lock);
-		if (atomic_read(&stopped))
-			aw_drop_locked("stop", false);
-	}
-	{
-		guard(mutex)(&amp->lock);
-		ret = aw88461_active(amp) ? aw88461_start(amp) : aw88461_stop(amp);
-	}
-	if (ret) {
-		aw_cut("startup");
+	guard(mutex)(&amp->lock);
+	ret = aw88461_active(amp) ? aw88461_start(amp) : aw88461_stop(amp);
+	if (ret)
 		dev_err(amp->aw_dev.dev, "amplifier power transition failed: %d\n", ret);
-	} else if (aw88461_active(amp)) {
-		aw_join(amp);
-	}
 }
 
 static void aw88461_cancel_work(void *data)
@@ -904,7 +871,6 @@ static void aw88461_cancel_work(void *data)
 	disable_work_sync(&amp->start_work);
 	WRITE_ONCE(amp->mon_running, false);
 	cancel_delayed_work_sync(&amp->mon_work);
-	aw_leave(amp);
 }
 
 static const struct snd_soc_dapm_widget aw88461_widgets[] = {
@@ -946,12 +912,13 @@ static int aw88461_probe(struct i2c_client *client)
 	ret = device_property_read_u32(&client->dev, "awinic,maximum-volume",
 				      &amp->volume_limit);
 	if ((ret && device_property_present(&client->dev, "awinic,maximum-volume")) ||
-	    amp->volume_limit > 1023)
+	    amp->volume_limit != 1023)
 		return -EINVAL;
+	amp->volume = amp->volume_limit;
 	ret = device_property_read_u32(&client->dev, "awinic,audio-channel", &amp->aw_dev.channel);
 	if (ret && device_property_present(&client->dev, "awinic,audio-channel"))
 		return ret;
-	if (amp->aw_dev.channel >= SP_LANES || amp->volume_limit != SP_FULL)
+	if (amp->aw_dev.channel >= AW88461_CHANNELS)
 		return -EINVAL;
 	mutex_init(&amp->lock);
 	INIT_WORK(&amp->start_work, aw88461_start_work);
@@ -983,26 +950,14 @@ static int aw88461_probe(struct i2c_client *client)
 	ret = aw88461_load_profile(amp);
 	if (ret)
 		return dev_err_probe(&client->dev, ret, "amplifier profile load failed\n");
-	{
-		guard(mutex)(&group_lock);
-		if (members[amp->aw_dev.channel])
-			return -EBUSY;
-		members[amp->aw_dev.channel] = amp;
-	}
-	ret = devm_add_action_or_reset(&client->dev, aw88461_cancel_work, amp);
-	if (ret)
-		return ret;
 	ret = device_create_file(&client->dev, &dev_attr_monitor_state);
 	if (ret)
 		return ret;
 	ret = devm_add_action_or_reset(&client->dev,
-				       aw88461_remove_telemetry_file, amp);
+				       aw88461_remove_monitor_file, amp);
 	if (ret)
 		return ret;
-	ret = device_create_file(&client->dev, &dev_attr_speaker_guard);
-	if (ret)
-		return ret;
-	ret = device_create_file(&client->dev, &dev_attr_speaker_entry);
+	ret = devm_add_action_or_reset(&client->dev, aw88461_cancel_work, amp);
 	if (ret)
 		return ret;
 	return devm_snd_soc_register_component(&client->dev, &aw88461_component,
