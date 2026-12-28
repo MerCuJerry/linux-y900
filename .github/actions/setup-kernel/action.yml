@@ -1,0 +1,15 @@
+name: Set up Y900 kernel build
+description: Install the same host tools for the initial build and final link.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rust-src
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y \
+          clang lld llvm bc bison flex libssl-dev libelf-dev libclang-dev \
+          cpio gzip xz-utils zstd kmod python3 device-tree-compiler pahole
+        cargo install --locked bindgen-cli

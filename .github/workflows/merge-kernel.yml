@@ -1,0 +1,54 @@
+name: Y900 build and merge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  initramfs:
+    uses: ./.github/workflows/gen-initramfs.yml
+  kernel:
+    uses: ./.github/workflows/build-kernel.yml
+
+  merge:
+    needs: [initramfs, kernel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-kernel
+      - name: Install Arch packaging tools
+        run: sudo apt-get install -y makepkg pacman-package-manager fakeroot libarchive-tools
+      - uses: actions/download-artifact@v8
+        with:
+          name: y900-kernel-build
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: y900-initramfs-tools
+          path: ${{ runner.temp }}/initramfs-tools
+
+      - name: Restore incremental build
+        run: |
+          # A fresh checkout would make every source newer than its object.
+          git ls-files -z | xargs -0 touch -ch -d @0 --
+          tar --zstd -xf "$RUNNER_TEMP/kernel.tar.zst"
+          test "$(readlink .build/loom10/source)" = "$GITHUB_WORKSPACE"
+
+      - name: Embed initramfs and relink kernel
+        run: |
+          bash y900/build-kernel.sh --finalize "$RUNNER_TEMP/initramfs-tools"
+          cmp artifacts/initramfs.cpio.gz .build/loom10/usr/initramfs_inc_data
+          (cd artifacts && sha256sum -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: y900-kernel
+          path: artifacts/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,6 @@
+[submodule "y900/gen-initramfs/busybox"]
+	path = y900/gen-initramfs/busybox
+	url = https://git.busybox.net/busybox
+[submodule "y900/gen-initramfs/e2fsprogs"]
+	path = y900/gen-initramfs/e2fsprogs
+	url = https://git.kernel.org/pub/scm/fs/ext2/e2fsprogs.git

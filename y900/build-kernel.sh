@@ -5,6 +5,13 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT"
 
+tools_dir="$ROOT/.build"
+case "$#:${1:-}" in
+	0:|1:--prepare) ;;
+	2:--finalize) tools_dir=${2:?missing initramfs tools directory} ;;
+	*) echo "Usage: $0 [--prepare | --finalize TOOLS_DIR]" >&2; exit 2 ;;
+esac
+
 # Paths are relative to the repository root, including user overrides.
 BUILD_DIR=$(realpath -m -- "${BUILD_DIR:-$ROOT/.build/loom10}")
 OUT=$(realpath -m -- "${OUT:-$ROOT/artifacts}")
@@ -35,15 +42,88 @@ stage="$work/stage"
 artifacts="$work/artifacts"
 mkdir -p "$artifacts"
 
+INIT="$BUILD_DIR/initramfs.cpio.gz"
+modules="$BUILD_DIR/y900-modules.tar.gz"
+
+package_companions() {
+	local pkg dir
+	# Isolate makepkg output from the checkout.
+	mkdir -p "$work/y900/packaging"
+	cp y900/packaging/version.sh "$work/y900/packaging/"
+	ln -s "$ROOT/y900/aon-cam" "$ROOT/y900/camera" "$work/y900/"
+	# Older makepkg releases override CARCH from the environment.
+	printf '%s\n' 'source /etc/makepkg.conf' 'CARCH=aarch64' 'PKGEXT=.pkg.tar.zst' \
+		> "$work/makepkg.conf"
+	for pkg in y900-aon-cam y900-gaze y900-camera; do
+		dir="$work/y900/packaging/$pkg"
+		install -Dm644 "y900/packaging/$pkg/PKGBUILD" "$dir/PKGBUILD"
+		(
+			cd "$dir"
+			# Runtime dependencies belong on the target.
+			BUILD_DIR="$BUILD_DIR" PKGDEST="$artifacts" BUILDDIR="$dir" \
+				CARCH=aarch64 PKGEXT=.pkg.tar.zst makepkg --config "$work/makepkg.conf" \
+				--nodeps --nocheck --nosign
+		)
+	done
+}
+
+finalize() {
+	y900/gen-initramfs/build-initramfs.sh "$tools_dir" "$artifacts/modules.tar.gz" "$INIT"
+
+	"${kmake[@]}" Image.gz
+	package_companions
+
+	# Assemble and verify this build before publishing any files to OUT.
+	boot="$BUILD_DIR/arch/arm64/boot"
+	cp "$boot/Image" "$boot/Image.gz" "$boot/dts/qcom/sm8750-lenovo-y900-acm.dtb" "$artifacts/"
+	cp "$config" "$BUILD_DIR/Module.symvers" "$BUILD_DIR/System.map" "$INIT" "$artifacts/"
+
+	# Top-level firmware asset (standard /usr/lib/firmware/qcom/sm8750/lenovo/tb522fu
+	# layout).  publish-host-kernel-release.sh only uploads top-level regular files.
+	firmware=()
+	if [[ -n ${Y900_CAMERA_ICP_INPUTS:-} && -d $Y900_CAMERA_ICP_INPUTS ]]; then
+		fw_stage="$work/firmware"
+		install -d "$fw_stage/usr/lib/firmware/qcom/sm8750/lenovo/tb522fu"
+		install -m644 "$Y900_CAMERA_ICP_INPUTS"/CAMERA_ICP.* \
+			"$Y900_CAMERA_ICP_INPUTS"/CAMERA_ICP_1.* \
+			"$fw_stage/usr/lib/firmware/qcom/sm8750/lenovo/tb522fu/"
+		tar --zstd --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+			-C "$fw_stage" -cf "$artifacts/y900-camera-icp-fw.tar.zst" \
+			usr/lib/firmware/qcom/sm8750/lenovo/tb522fu
+		firmware=(y900-camera-icp-fw.tar.zst)
+	fi
+
+	# Publish only verified files, replacing destination symlinks instead of
+	# following them. Leave unrelated files alone and update the manifest last.
+	files=(
+		Image sm8750-lenovo-y900-acm.dtb
+		Image.gz initramfs.cpio.gz modules.tar.gz
+		.config Module.symvers System.map
+		"${firmware[@]}"
+	)
+	(
+		cd "$artifacts"
+		files+=(y900-{aon-cam,gaze,camera}-*-aarch64.pkg.tar.zst)
+		sha256sum "${files[@]}" > SHA256SUMS
+		sha256sum -c SHA256SUMS
+		for file in "${files[@]}" SHA256SUMS; do
+			mv -fT -- "$file" "$OUT/$file"
+		done
+	)
+}
+
+if [[ ${1:-} == --finalize ]]; then
+	cp "$modules" "$artifacts/modules.tar.gz"
+	finalize
+	exit 0
+fi
+
 # Kbuild resolves INITRAMFS_SOURCE relative to O=. Keep the path stable
 # across the bootstrap and final link, including incremental builds.
-INIT="$BUILD_DIR/initramfs.cpio.gz"
 cpio --quiet -o -H newc </dev/null | gzip -n > "$work/empty.cpio.gz"
 mv -T "$work/empty.cpio.gz" "$INIT"
 cp --remove-destination y900/loom10.config "$config"
 scripts/config --file "$config" --set-str INITRAMFS_SOURCE initramfs.cpio.gz
-scripts/config --file "$config" \
-	--disable BTRFS_FS --disable XFS_FS --disable MEDIA_USB_SUPPORT
 "${kmake[@]}" olddefconfig
 
 while IFS= read -r req; do
@@ -126,65 +206,12 @@ if command -v depmod >/dev/null; then
 	depmod -b "$stage" -ae -F "$BUILD_DIR/System.map" "$REL"
 fi
 
-# Generate the initramfs with matching modules and optional root ID.
+# Generate the initramfs with matching modules.
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
 	-C "$stage" -cf - usr/lib/modules | gzip -n > "$artifacts/modules.tar.gz"
-root_id_args=()
-if [[ -n ${Y900_ROOT_ID_FILE:-} ]]; then
-	root_id_args=(--root-id-file "$Y900_ROOT_ID_FILE")
-elif [[ ${Y900_PORTABLE_ROOT_ID:-1} != 0 ]]; then
-	printf 'portable\n' > "$work/root-id"
-	root_id_args=(--root-id-file "$work/root-id")
-fi
-python3 y900/mkinitramfs.py --ref y900/arch-initramfs-final.cpio.gz \
-	--modules "$artifacts/modules.tar.gz" --out "$INIT" "${root_id_args[@]}"
-
-"${kmake[@]}" Image.gz
-
-# Assemble and verify this build before publishing any files to OUT.
-boot="$BUILD_DIR/arch/arm64/boot"
-cp "$boot/Image" "$boot/Image.gz" "$boot/dts/qcom/sm8750-lenovo-y900-acm.dtb" "$artifacts/"
-cp "$config" "$BUILD_DIR/Module.symvers" "$BUILD_DIR/System.map" "$INIT" "$artifacts/"
-cp "$lib/extra/"{tb522fu_gaze,tb522fu_aon_cam,tb522fu_rear_capture}.ko \
-	"$artifacts/"
-cp y900/aon-cam/tb522fu-aon-cam.service y900/aon-cam/tb522fu-gaze-awake \
-	y900/aon-cam/70-tb522fu-aon-cam.rules "$artifacts/"
-cp y900/camera/tb522fu-camera-loom10.service "$artifacts/"
-cp y900/camera/60-persistent-v4l.rules y900/camera/71-y900-cam-icp-no-uaccess.rules \
-	y900/camera/90-y900-cam-icp.rules y900/camera/90-y900-cam-icp.conf "$artifacts/"
-# Top-level firmware asset (standard /usr/lib/firmware/qcom/sm8750/lenovo/tb522fu
-# layout).  publish-host-kernel-release.sh only uploads top-level regular files.
-firmware=()
-if [[ -n ${Y900_CAMERA_ICP_INPUTS:-} && -d $Y900_CAMERA_ICP_INPUTS ]]; then
-	fw_stage="$work/firmware"
-	install -d "$fw_stage/usr/lib/firmware/qcom/sm8750/lenovo/tb522fu"
-	install -m644 "$Y900_CAMERA_ICP_INPUTS"/CAMERA_ICP.* \
-		"$Y900_CAMERA_ICP_INPUTS"/CAMERA_ICP_1.* \
-		"$fw_stage/usr/lib/firmware/qcom/sm8750/lenovo/tb522fu/"
-	tar --zstd --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
-		-C "$fw_stage" -cf "$artifacts/y900-camera-icp-fw.tar.zst" \
-		usr/lib/firmware/qcom/sm8750/lenovo/tb522fu
-	firmware=(y900-camera-icp-fw.tar.zst)
+if [[ ${1:-} == --prepare ]]; then
+	mv -T "$artifacts/modules.tar.gz" "$modules"
+	exit 0
 fi
 
-# Publish only verified files, replacing destination symlinks instead of
-# following them. Leave unrelated files alone and update the manifest last.
-files=(
-	Image sm8750-lenovo-y900-acm.dtb
-	Image.gz initramfs.cpio.gz modules.tar.gz
-	.config Module.symvers System.map
-	tb522fu_gaze.ko
-	tb522fu_aon_cam.ko tb522fu-aon-cam.service tb522fu-gaze-awake
-	tb522fu_rear_capture.ko 70-tb522fu-aon-cam.rules 60-persistent-v4l.rules
-	71-y900-cam-icp-no-uaccess.rules 90-y900-cam-icp.rules 90-y900-cam-icp.conf
-	tb522fu-camera-loom10.service
-	"${firmware[@]}"
-)
-(
-	cd "$artifacts"
-	sha256sum "${files[@]}" > SHA256SUMS
-	sha256sum -c SHA256SUMS
-	for file in "${files[@]}" SHA256SUMS; do
-		mv -fT -- "$file" "$OUT/$file"
-	done
-)
+finalize

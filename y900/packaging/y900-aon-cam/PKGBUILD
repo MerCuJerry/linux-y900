@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+pkgname=y900-aon-cam
+source "$startdir/../version.sh" || return 1
+pkgrel=2
+pkgdesc='Lenovo Y900 always-on camera setup'
+depends=(kmod systemd)
+arch=(aarch64)
+url='https://github.com/KIDult2226/y900-porting'
+license=(GPL-2.0-only)
+options=(!strip !debug)
+
+package() {
+    cd "$startdir/../../aon-cam"
+    install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" 70-tb522fu-aon-cam.rules
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" tb522fu-aon-cam.service
+}

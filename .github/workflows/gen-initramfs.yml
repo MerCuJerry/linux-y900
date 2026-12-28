@@ -1,0 +1,46 @@
+name: Y900 initramfs tools
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  initramfs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Build static BusyBox and e2fsprogs with musl
+        run: |
+          mkdir -p .build
+          docker run --rm -v "$PWD/y900/gen-initramfs:/src:ro" \
+            -v "$PWD/.build:/out" alpine:3.23 sh -ec '
+              apk add --no-cache bash build-base diffutils linux-headers perl gawk sed
+              /src/build-busybox.sh /out/busybox
+              /src/build-e2fsprogs.sh /out/e2fsprogs
+            '
+
+      - name: Install host tools for the disposable ext4 image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y e2fsprogs cpio
+
+      - name: Smoke test ARM64 tools with disposable modules
+        run: y900/gen-initramfs/test-initramfs.sh .build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: y900-initramfs-tools
+          path: |
+            .build/busybox/busybox
+            .build/busybox/busybox.links
+            .build/e2fsprogs/usr/bin/debugfs
+            .build/e2fsprogs/usr/bin/e2fsck
+          if-no-files-found: error

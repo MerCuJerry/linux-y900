@@ -8,7 +8,7 @@ Branch: `y900/loom10` (current head `e2539e91c`).
 通用 / Universal (reusable outside TB522FU):
 * Linux 7.4 MSM/Adreno/DRM and `libdisplay-info` build compatibility used by the
   Y900 desktop stack.
-* Portable `boot_b` root-id check (`y900/check-root`, `init`) that discovers
+* Portable `boot_b` root-id check in `y900/gen-initramfs/` that discovers
   `PARTNAME=userdata` and validates ext4 label/markers across 8+128 / 12+256 /
   16+512 SKUs; release asset contract and `y900/build-kernel.sh` build tooling.
 

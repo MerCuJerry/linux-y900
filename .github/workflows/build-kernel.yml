@@ -1,0 +1,32 @@
+name: Y900 kernel and modules
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-kernel
+      - name: Build kernel with empty initramfs and stage modules
+        run: bash y900/build-kernel.sh --prepare
+
+      # Kbuild needs the original paths, executable bits, links and mtimes.
+      - name: Archive kernel build directory
+        run: |
+          tar --format=posix --zstd -cf "$RUNNER_TEMP/kernel.tar.zst" .build/loom10
+      - uses: actions/upload-artifact@v7
+        with:
+          name: y900-kernel-build
+          path: ${{ runner.temp }}/kernel.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

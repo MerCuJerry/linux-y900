@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+pkgname=y900-camera
+source "$startdir/../version.sh" || return 1
+pkgrel=2
+pkgdesc='Lenovo Y900 camera service and ICP rules'
+depends=(kmod systemd v4l-utils)
+backup=(etc/udev/rules.d/60-persistent-v4l.rules)
+arch=(aarch64)
+url='https://github.com/KIDult2226/y900-porting'
+license=(GPL-2.0-only)
+options=(!strip !debug)
+
+package() {
+    cd "$startdir/../../camera"
+    install -Dm644 -t "$pkgdir/etc/udev/rules.d" 60-persistent-v4l.rules
+    install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" \
+        71-y900-cam-icp-no-uaccess.rules 90-y900-cam-icp.rules
+    install -Dm644 -t "$pkgdir/usr/lib/modprobe.d" 90-y900-cam-icp.conf
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" tb522fu-camera-loom10.service
+    sed -i "s/^ConditionKernelVersion=.*/ConditionKernelVersion=$_kernel_release/" \
+        "$pkgdir/usr/lib/systemd/system/tb522fu-camera-loom10.service"
+}
