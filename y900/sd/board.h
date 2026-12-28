@@ -1,2 +1,0 @@
-#define TLMM_PHANDLE 82
-#define BOB_PHANDLE 322

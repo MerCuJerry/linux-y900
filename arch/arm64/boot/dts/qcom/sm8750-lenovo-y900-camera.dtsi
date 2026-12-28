@@ -20,8 +20,6 @@
 		 * and VAF 2.8 V; the driver restores the stock 1.8 V L8B
 		 * setting after power-down.
 		 */
-		vdd-l8-l9-supply = <&vreg_bob1>;
-
 		vreg_l8b_camera: ldo8 {
 			phandle = <0x400>;
 			regulator-name = "vreg_l8b_camera";

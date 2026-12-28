@@ -189,7 +189,7 @@ jobs:
               '## Assets', '',
               '- `boot_b-*.img`: portable root-id boot_b (unlocked bootloader)',
               '- `y900-userspace-*.tar.gz`: regular files only, root:root (safe for root extraction with `--no-same-owner --no-overwrite-dir`)',
-              '- `Image`, `modules.tar.gz`, `sm8750-lenovo-y900-acm.dtb`, NPU/IRIS/AON/PM3 companions, `SHA256SUMS`',
+              '- `Image`, `modules.tar.gz`, `sm8750-lenovo-y900-acm.dtb`, AON companions, `SHA256SUMS`',
               '- `self-update.sh`: board self-update script',
               '', 'Built by GitHub-hosted Actions (`ubuntu-latest`). Y900 never compiles.',
           ]
