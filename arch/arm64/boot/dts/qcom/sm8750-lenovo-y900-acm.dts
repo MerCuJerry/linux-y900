@@ -126,6 +126,8 @@
  nvmem-cell-names = "offset";
 };
 
+
+
 &usb_hsphy {
  vdd-supply = <&vreg_l2d>; vdda12-supply = <&vreg_l3g>;
  phys = <&pmih0108_eusb2_repeater>;
