@@ -11,6 +11,7 @@
 #define QC_MSM_CAMSS_VFE_H
 
 #include <linux/clk.h>
+#include <linux/mutex.h>
 #include <linux/spinlock_types.h>
 #include <media/media-entity.h>
 #include <media/v4l2-device.h>
@@ -106,6 +107,8 @@ struct vfe_device;
 #define VFE980_FD_WB141_WORDS 3
 #define VFE980_FD_WB141_GAIN_UNITY 0x0400
 #define VFE980_FD_WB141_GAIN_MAX 0x7fff
+#define VFE980_FD_BLS_GAIN_GROUPS 3
+#define VFE980_FD_BLS_GAIN_CHANNELS 4
 #define VFE980_FD_GLUT_ENTRIES 64
 #define VFE980_FD_CST120_WORDS 18
 #define VFE980_FD_LSC_MESH_W 17
@@ -120,6 +123,16 @@ struct vfe_device;
 #define VFE980_FD_AE_BG_CELL_WORDS 20
 #define VFE980_FD_AE_BG_WORDS (VFE980_FD_AE_BG_CELLS * VFE980_FD_AE_BG_CELL_WORDS)
 #define VFE980_FD_AE_BG_BUF_SIZE (VFE980_FD_AE_BG_WORDS * sizeof(u32))
+#define VFE980_FD_AE_BG64_GRID_W 64
+#define VFE980_FD_AE_BG64_GRID_H 48
+#define VFE980_FD_AE_BG64_CELLS (VFE980_FD_AE_BG64_GRID_W * VFE980_FD_AE_BG64_GRID_H)
+#define VFE980_FD_AE_BG64_WORDS (VFE980_FD_AE_BG64_CELLS * VFE980_FD_AE_BG_CELL_WORDS)
+#define VFE980_FD_AE_BG64_BUF_SIZE (VFE980_FD_AE_BG64_WORDS * sizeof(u32))
+/* Backing DMA allocation covers both 16x16 and 64x48 modes. */
+#define VFE980_FD_AE_BG_DMA_ALLOC_SIZE VFE980_FD_AE_BG64_BUF_SIZE
+/* 4 rows of 64 cells = 256 cells per page -> 12 pages; dims {256, 20}. */
+#define VFE980_FD_AE_BG64_PAGE_CELLS 256
+#define VFE980_FD_AE_BG64_PAGES (VFE980_FD_AE_BG64_CELLS / VFE980_FD_AE_BG64_PAGE_CELLS)
 #define VFE980_FD_CAF_GRID_W 4
 #define VFE980_FD_CAF_GRID_H 3
 #define VFE980_FD_CAF_CELLS (VFE980_FD_CAF_GRID_W * VFE980_FD_CAF_GRID_H)
@@ -136,6 +149,17 @@ struct vfe_device;
 #define VFE980_FD_DIRTY_LSC_EN		BIT(5)
 #define VFE980_FD_DIRTY_ABF		BIT(6)
 #define VFE980_FD_DIRTY_WB141		BIT(7)
+#define VFE980_FD_DIRTY_BLS_GAIN	BIT(8)
+#define VFE980_FD_DIRTY_PDPC		BIT(9)
+#define VFE980_FD_DIRTY_AE_BG_GRID	BIT(10)
+#define VFE980_FD_ABF_LUT_WORDS		64
+#define VFE980_FD_ABF_D870_WORDS	12
+#define VFE980_FD_ABF_D900_WORDS	10
+#define VFE980_FD_ABF_D928_WORDS	16
+#define VFE980_FD_ABF_CFG_WORDS		(1 + VFE980_FD_ABF_D870_WORDS + \
+					 VFE980_FD_ABF_D900_WORDS + \
+					 VFE980_FD_ABF_D928_WORDS + \
+					 VFE980_FD_ABF_LUT_WORDS)
 #define VFE980_FD_DIRTY_ALL		(VFE980_FD_DIRTY_CC131 | \
 					 VFE980_FD_DIRTY_GLUT_LUT | \
 					 VFE980_FD_DIRTY_GLUT_EN | \
@@ -143,7 +167,10 @@ struct vfe_device;
 					 VFE980_FD_DIRTY_LSC_MESH | \
 					 VFE980_FD_DIRTY_LSC_EN | \
 					 VFE980_FD_DIRTY_ABF | \
-					 VFE980_FD_DIRTY_WB141)
+					 VFE980_FD_DIRTY_WB141 | \
+					 VFE980_FD_DIRTY_BLS_GAIN | \
+					 VFE980_FD_DIRTY_PDPC | \
+					 VFE980_FD_DIRTY_AE_BG_GRID)
 
 struct vfe980_fd_iq {
 	spinlock_t lock;
@@ -157,10 +184,22 @@ struct vfe980_fd_iq {
 	u32 abf_strength;
 	u32 lsc_module_cfg;
 	u32 wb141[VFE980_FD_WB141_WORDS];
+	u16 bls_gain[VFE980_FD_BLS_GAIN_GROUPS][VFE980_FD_BLS_GAIN_CHANNELS];
+	bool abf_lut_custom;
+	u32 abf_cfg[VFE980_FD_ABF_CFG_WORDS];
+	u32 pdpc_cfg;
 	u32 cc131[VFE980_FD_CC131_WORDS];
 	u32 glut[3][VFE980_FD_GLUT_ENTRIES];
 	u32 cst120[VFE980_FD_CST120_WORDS];
 	u16 lsc_mesh[VFE980_FD_LSC_CHANNELS][VFE980_FD_LSC_MESH_NODES];
+	u32 ae_bg_grid;
+	u32 ae_bg_frame_bytes;
+	u32 ae_bg_in_w, ae_bg_in_h;
+	u32 ae_bg64_page;
+	struct mutex ae_bg64_lock;
+	bool ae_bg64_frozen;
+	u32 *ae_bg64_snapshot;
+	u32 caf_seq;
 	u32 *ae_bg_cpu;
 	dma_addr_t ae_bg_dma;
 	u32 *ae_bg_snapshot;
