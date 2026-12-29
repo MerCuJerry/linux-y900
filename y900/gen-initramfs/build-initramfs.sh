@@ -31,7 +31,7 @@ done
 
 # Both boot scripts expect all BusyBox commands in /bin.
 awk -F/ '{print $NF}' build/busybox.links | sort -u > applets
-for cmd in '[' awk basename cat grep hexdump ip ln ls mdev mkdir modprobe \
+for cmd in '[' awk basename cat grep hexdump ip ln ls mdev mkdir \
 	mount printf seq setsid sh sleep stat switch_root tar; do
 	grep -Fxq "$cmd" applets || { echo "Missing applet: $cmd" >&2; exit 1; }
 done

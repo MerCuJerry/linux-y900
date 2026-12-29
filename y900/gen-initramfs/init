@@ -30,7 +30,7 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t tmpfs tmpfs /run
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 
-echo "Y900 Arch bring-up initramfs (identity checked)"
+echo "Y900 Arch bring-up initramfs"
 
 # Bring up the local USB ACM serial before waiting for UFS. If UFS/root
 # verification fails later, the serial maintenance shell is still reachable.
@@ -47,12 +47,7 @@ echo "ACM serial" > "$g/configs/c.1/strings/0x409/configuration"
 mkdir -p "$g/functions/acm.usb0"
 ln -s "$g/functions/acm.usb0" "$g/configs/c.1/" 2>/dev/null
 
-# DWC3 references the loadable QMP combo USB3 PHY. Load the module set before
-# waiting for the UDC so deferred DWC3 probe can complete and the ACM gadget
-# remains available for the maintenance shell.
-tar -xzf /modules.tar.gz -C / || fail "extract modules"
-modprobe -v phy_qcom_qmp_combo || fail "modprobe phy_qcom_qmp_combo failed"
-
+# DWC3 may still be probing when the maintenance gadget is ready to bind.
 controller=
 for i in $(seq 1 30); do
     for u in /sys/class/udc/*; do
@@ -66,18 +61,6 @@ done
 [ -n "$controller" ] || fail "no UDC"
 echo "$controller" > "$g/UDC" || fail "UDC bind failed"
 [ "$(cat "$g/UDC" 2>/dev/null)" = "$controller" ] || fail "UDC bind readback failed"
-ip link set lo up 2>/dev/null
-
-# Adreno SMMU is built in and depends on GPUCC clocks/power domains. GPUCC is
-# a loadable module, so load it here before deferred probe can time out.
-if modprobe -v gpucc_sm8750; then
-    echo "Y900: gpucc_sm8750 loaded in initramfs" > /dev/kmsg
-else
-    echo "Y900: gpucc_sm8750 early load failed" > /dev/kmsg
-fi
-modprobe -v phy_qcom_qmp_ufs || fail "modprobe phy_qcom_qmp_ufs failed"
-modprobe -v qcom_ice || fail "modprobe qcom_ice failed"
-modprobe -v ufs_qcom || fail "modprobe ufs_qcom failed"
 
 find_userdata() {
     for ue in /sys/class/block/*/uevent; do
