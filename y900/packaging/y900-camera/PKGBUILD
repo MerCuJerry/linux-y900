@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 pkgname=y900-camera
 source "$startdir/../version.sh" || return 1
-pkgrel=2
+pkgrel=3
 pkgdesc='Lenovo Y900 camera service and ICP rules'
 depends=(kmod systemd v4l-utils)
 backup=(etc/udev/rules.d/60-persistent-v4l.rules)
