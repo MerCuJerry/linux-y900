@@ -46,7 +46,10 @@ jobs:
         run: |
           cmp artifacts/initramfs.cpio.gz .build/loom10/usr/initramfs_inc_data
           release=$(cat .build/loom10/include/config/kernel.release)
-          bsdtar -tf artifacts/linux-modules-y900-*-aarch64.pkg.tar.zst > "$RUNNER_TEMP/modules.list"
+          package=(artifacts/linux-y900-*-aarch64.pkg.tar.zst)
+          test "${#package[@]}" -eq 1
+          bsdtar -xOf "${package[0]}" boot/Image | cmp artifacts/Image -
+          bsdtar -tf "${package[0]}" > "$RUNNER_TEMP/modules.list"
           grep -Fx "usr/lib/modules/$release/modules.order" "$RUNNER_TEMP/modules.list"
           grep -Fx "usr/lib/modules/$release/extra/camera_qcs9100.ko" "$RUNNER_TEMP/modules.list"
           (cd artifacts && sha256sum -c SHA256SUMS)

@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-only
-pkgname=linux-modules-y900
+pkgname=linux-y900
 source "$startdir/../version.sh" || return 1
 pkgrel=1
-pkgdesc="Lenovo Y900 kernel modules for $_kernel_release"
+pkgdesc="Lenovo Y900 kernel image and modules for $_kernel_release"
 depends=(kmod)
+provides=("linux-modules-y900=$pkgver-$pkgrel")
+conflicts=(linux-modules-y900)
+replaces=(linux-modules-y900)
 arch=(aarch64)
 url='https://github.com/KIDult2226/y900-porting'
 license=(GPL-2.0-only)
 options=(!strip !debug)
 
 package() {
+    install -Dm644 "$_build_dir/arch/arm64/boot/Image" "$pkgdir/boot/Image"
     bsdtar -xf "$_build_dir/y900-modules.tar" -C "$pkgdir" "usr/lib/modules/$_kernel_release"
     test -s "$pkgdir/usr/lib/modules/$_kernel_release/modules.order"
 }

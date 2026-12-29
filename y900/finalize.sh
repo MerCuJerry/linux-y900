@@ -26,7 +26,7 @@ if [[ $(<"$BUILD_DIR/y900-commit") != "$commit_info" ]]; then
 	exit 1
 fi
 
-packages=(linux-modules-y900 y900-aon-cam y900-gaze y900-camera)
+packages=(linux-y900 y900-aon-cam y900-gaze y900-camera)
 build_packages() {
 	local pkg dir
 	# Isolate makepkg output from the checkout.
