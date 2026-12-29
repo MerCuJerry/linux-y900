@@ -3,51 +3,13 @@
 # Build the kernel, DTB and ABI-matched modules.
 set -euo pipefail
 
-setup_build() {
-	ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-	cd "$ROOT"
-
-	# Paths are relative to the repository root, including user overrides.
-	BUILD_DIR=$(realpath -m -- "${BUILD_DIR:-$ROOT/.build/loom10}")
-	OUT=$(realpath -m -- "${OUT:-$ROOT/artifacts}")
-	if [[ $BUILD_DIR == "$ROOT" || $OUT == "$ROOT" || $BUILD_DIR == "$OUT" ]]; then
-		echo "Source, build and artifact directories must be distinct" >&2
-		exit 1
-	fi
-
-	# Kbuild and publication both need exclusive access to their destinations.
-	mkdir -p "$BUILD_DIR" "$OUT"
-	exec 8<"$BUILD_DIR" 9<"$OUT"
-	if ! flock -n 8 || ! flock -n 9; then
-		echo "Build or artifact directory already in use" >&2
-		exit 1
-	fi
-
-	work=$(mktemp -d "$BUILD_DIR/.work.XXXXXX")
-	trap 'rm -rf -- "$work"' EXIT
-	trap 'exit 129' HUP
-	trap 'exit 130' INT
-	trap 'exit 143' TERM
-	export TMPDIR="$work"
-	unset KBUILD_EXTMOD KBUILD_EXTMOD_OUTPUT
-	unset KCONFIG_CONFIG KCONFIG_AUTOCONFIG KCONFIG_AUTOHEADER KCONFIG_RUSTCCFG
-	kmake=(make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 O="$BUILD_DIR")
-	config="$BUILD_DIR/.config"
-
-	INIT="$BUILD_DIR/initramfs.cpio.gz"
-	modules="$BUILD_DIR/y900-modules.tar.gz"
-}
-
-# finalize.sh shares the build environment and directory locks.
-if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
-	return 0
-fi
 if (( $# )); then
 	echo "Usage: $0" >&2
 	exit 2
 fi
 
-setup_build
+source "$(dirname "$0")/common.sh"
+command -v depmod >/dev/null || { echo "Missing required tool: depmod" >&2; exit 1; }
 stage="$work/stage"
 
 # Kbuild resolves INITRAMFS_SOURCE relative to O=. Keep the path stable
@@ -58,22 +20,34 @@ cp --remove-destination y900/loom10.config "$config"
 scripts/config --file "$config" --set-str INITRAMFS_SOURCE initramfs.cpio.gz
 "${kmake[@]}" olddefconfig
 
-while IFS= read -r req; do
-	[[ "$req" == CONFIG_*=* ]] || continue
-	grep -Fqx "$req" "$config" || { echo "Missing kernel requirement: $req" >&2; exit 1; }
-done < y900/droidloom.fragment
+awk '
+	FILENAME == ARGV[1] { config[$0] = 1; next }
+	/^CONFIG_.*=/ && !($0 in config) {
+		print "Missing kernel requirement: " $0 > "/dev/stderr"
+		failed = 1
+	}
+	END { exit failed }
+' "$config" y900/droidloom.fragment
 
-REL=$("${kmake[@]}" -s kernelrelease)
-echo "Building $REL"
+"${kmake[@]}" qcom/sm8750-lenovo-y900-acm.dtb vmlinux modules
+read -r REL < "$BUILD_DIR/include/config/kernel.release"
 
-"${kmake[@]}" qcom/sm8750-lenovo-y900-acm.dtb
-"${kmake[@]}" vmlinux modules
-
-mkdir -p "$stage/usr/lib"
-ln -s usr/lib "$stage/lib"
-"${kmake[@]}" INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 modules_install
+# Generate the module index once, after installing the external modules.
+"${kmake[@]}" INSTALL_MOD_PATH="$stage/usr" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
 lib="$stage/usr/lib/modules/$REL"
 [ -L "$lib/build" ] && unlink "$lib/build"
+
+# Use an in-tree module before any optional replacements are installed.
+readelf_bin=$(command -v llvm-readelf || command -v readelf)
+module_size() {
+	"$readelf_bin" -SW "$1" | awk '{
+		for (i = 1; i <= NF; i++)
+			if ($i == ".gnu.linkonce.this_module") print $(i + 4)
+	}'
+}
+read -r ref_mod < "$lib/modules.order"
+ref_sz=$(module_size "$lib/$ref_mod")
+[[ -n $ref_sz ]] || { echo "Cannot read this_module size from $ref_mod" >&2; exit 1; }
 
 # A fresh MO= per module prevents reuse of objects from an incompatible
 # configuration even when vermagic is unchanged.
@@ -120,23 +94,16 @@ build_extra ipe camera_qcs9100 CAMERA_KERNEL_ROOT="$ROOT/y900/ipe" CAMERA_ARCH=q
 	KCFLAGS="-iquote $work/ipe -Wno-error=format-truncation"
 
 # Fail the build if any out-of-tree module has a mismatched struct module size.
-ref_mod="$lib/kernel/drivers/media/platform/qcom/jpeg/qcom-jenc.ko"
-readelf_bin=$(command -v llvm-readelf || command -v readelf)
-ref_sz=$("$readelf_bin" -SW "$ref_mod" | awk '{for(i=1;i<=NF;i++) if($i==".gnu.linkonce.this_module" && !s) s=$(i+4)} END{print s}')
-[[ -n "$ref_sz" ]] || { echo "ERROR: cannot read this_module size from $ref_mod" >&2; exit 1; }
-echo "Verifying .gnu.linkonce.this_module == 0x$ref_sz across all extra/out-of-tree modules..."
-for ko in "$lib"/extra/*.ko "$lib/kernel/sound/soc/qcom/qdsp6/snd-q6apm.ko" "$lib/kernel/sound/soc/qcom/qdsp6/q6apm-dai.ko"; do
+for ko in "$lib"/extra/*.ko "$lib/kernel/sound/soc/qcom/qdsp6"/{snd-q6apm,q6apm-dai}.ko; do
 	[[ -f "$ko" ]] || continue
-	sz=$("$readelf_bin" -SW "$ko" | awk '{for(i=1;i<=NF;i++) if($i==".gnu.linkonce.this_module" && !s) s=$(i+4)} END{print s}')
+	sz=$(module_size "$ko")
 	if [[ "$sz" != "$ref_sz" ]]; then
 		echo "ABI MISMATCH: $ko has this_module=0x${sz:-none} != kernel 0x$ref_sz" >&2
 		exit 1
 	fi
 done
 
-if command -v depmod >/dev/null; then
-	depmod -b "$stage" -ae -F "$BUILD_DIR/System.map" "$REL"
-fi
+depmod -b "$stage/usr" -ae -F "$BUILD_DIR/System.map" "$REL"
 
 # Publish the module archive only after the pipeline succeeds.
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \

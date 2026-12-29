@@ -30,7 +30,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: y900-initramfs-tools
-          path: ${{ runner.temp }}/initramfs-tools
+          path: .build
 
       - name: Restore incremental build
         run: |
@@ -39,9 +39,11 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/kernel.tar.zst"
           test "$(readlink .build/loom10/source)" = "$GITHUB_WORKSPACE"
 
-      - name: Embed initramfs and relink kernel
+      - name: Finalize kernel image and companion packages
+        run: y900/finalize.sh
+
+      - name: Verify embedded initramfs and release checksums
         run: |
-          bash y900/finalize.sh "$RUNNER_TEMP/initramfs-tools"
           cmp artifacts/initramfs.cpio.gz .build/loom10/usr/initramfs_inc_data
           (cd artifacts && sha256sum -c SHA256SUMS)
 
