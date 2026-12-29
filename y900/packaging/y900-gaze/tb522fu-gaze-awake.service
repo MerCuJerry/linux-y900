@@ -5,7 +5,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/libexec/tb522fu-gaze-awake
+ExecStart=/usr/lib/tb522fu-gaze-awake
 Restart=on-failure
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1

@@ -28,21 +28,15 @@ fi
 
 packages=(linux-y900 y900-aon-cam y900-gaze y900-camera)
 build_packages() {
-	local pkg dir
-	# Isolate makepkg output from the checkout.
-	mkdir -p "$work/y900/packaging"
-	cp y900/packaging/version.sh "$work/y900/packaging/"
-	ln -s "$ROOT/y900/aon-cam" "$ROOT/y900/camera" "$work/y900/"
+	local pkg
 	# Older makepkg releases override CARCH from the environment.
 	printf '%s\n' 'source /etc/makepkg.conf' 'CARCH=aarch64' 'PKGEXT=.pkg.tar.zst' \
 		> "$work/makepkg.conf"
 	for pkg in "${packages[@]}"; do
-		dir="$work/y900/packaging/$pkg"
-		install -Dm644 "y900/packaging/$pkg/PKGBUILD" "$dir/PKGBUILD"
 		(
-			cd "$dir"
+			cd "$ROOT/y900/packaging/$pkg"
 			# Runtime dependencies belong on the target.
-			BUILD_DIR="$BUILD_DIR" PKGDEST="$artifacts" BUILDDIR="$dir" \
+			BUILD_DIR="$BUILD_DIR" PKGDEST="$artifacts" BUILDDIR="$work" \
 				CARCH=aarch64 PKGEXT=.pkg.tar.zst makepkg --config "$work/makepkg.conf" \
 				--nodeps --nocheck --nosign
 		)
