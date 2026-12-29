@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-kernel
       - name: Build kernel with empty initramfs and stage modules
-        run: bash y900/build-kernel.sh --prepare
+        run: bash y900/prepare.sh
 
       # Kbuild needs the original paths, executable bits, links and mtimes.
       - name: Archive kernel build directory

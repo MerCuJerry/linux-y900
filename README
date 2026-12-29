@@ -10,7 +10,7 @@ Branch: `y900/loom10` (current head `e2539e91c`).
   Y900 desktop stack.
 * Portable `boot_b` root-id check in `y900/gen-initramfs/` that discovers
   `PARTNAME=userdata` and validates ext4 label/markers across 8+128 / 12+256 /
-  16+512 SKUs; release asset contract and `y900/build-kernel.sh` build tooling.
+  16+512 SKUs; release asset contract and build tooling in `y900/prepare.sh` and `y900/finalize.sh`.
 
 Y900 / 8E (SM8750) 专用 / specific additions:
 * Lenovo TB522FU device tree/overlay, panel/DSI (NT36536 dual-DSI, double-tap

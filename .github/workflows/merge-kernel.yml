@@ -41,7 +41,7 @@ jobs:
 
       - name: Embed initramfs and relink kernel
         run: |
-          bash y900/build-kernel.sh --finalize "$RUNNER_TEMP/initramfs-tools"
+          bash y900/finalize.sh "$RUNNER_TEMP/initramfs-tools"
           cmp artifacts/initramfs.cpio.gz .build/loom10/usr/initramfs_inc_data
           (cd artifacts && sha256sum -c SHA256SUMS)
 
