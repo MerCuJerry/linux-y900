@@ -1,7 +1,6 @@
 [Unit]
 Description=Bring up TB522FU cameras (OV13B10 rear main + GT9772B AF + OV02B10 rear sub + SC820ACS front)
 ConditionPathExists=/etc/y900-arch-root
-ConditionPathExists=/usr/lib/modules/%v/extra/tb522fu_rear_capture.ko
 Before=shutdown.target graphical.target
 After=multi-user.target sysinit.target tb522fu-module-index.service systemd-modules-load.service greetd.service systemd-journald.socket basic.target
 
@@ -9,6 +8,7 @@ After=multi-user.target sysinit.target tb522fu-module-index.service systemd-modu
 Type=oneshot
 RemainAfterExit=yes
 ExecCondition=/usr/bin/grep -Fxq lenovo-tb522fu /etc/tb522fu/board
+ExecCondition=/usr/bin/modinfo -n tb522fu_rear_capture
 # Panel/DSI state may lag boot/display bring-up. Wait (best effort, up to 60s)
 # instead of ExecCondition-skipping the unit on early boot.
 ExecStartPre=/usr/bin/bash -o pipefail -c 'for i in $(seq 1 120); do [[ $(cat /sys/class/drm/card1-DSI-1/dpms 2>/dev/null) == On && $(cat /sys/class/drm/card1-DSI-1/enabled 2>/dev/null) == enabled ]] && exit 0; sleep 0.5; done; echo "timed out waiting for card1-DSI-1 enabled/On" >&2; exit 1'

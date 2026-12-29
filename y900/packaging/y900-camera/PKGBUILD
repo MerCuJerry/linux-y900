@@ -2,7 +2,7 @@
 pkgname=y900-camera
 epoch=2
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Lenovo Y900 camera service and ICP rules'
 depends=(kmod systemd v4l-utils)
 backup=(etc/udev/rules.d/60-persistent-v4l.rules)
@@ -22,7 +22,7 @@ sha256sums=(
     0285b0058d0ed0c0ff6c0cce0257160ebc554267020694f0a9e2131c9acd5492
     913d7f51cc1c64db92e7bc42f66f6be271aa306617eaeb8ba833253a08bddadc
     1beea874fd889988936a31a5e7e501cbff5b20f63adc3d744114d36e598fb32b
-    e43469a03cb2c03d09a5a47c2d236af07182ca6428846ee4a08138f9557d8247
+    0a045651100b81a67069337c721e62b5aa037950fddbc9ed72d6ef01fdc227b0
 )
 
 package() {
