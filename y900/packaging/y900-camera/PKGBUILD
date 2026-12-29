@@ -2,7 +2,7 @@
 pkgname=y900-camera
 epoch=1
 source "$startdir/../version.sh" || return 1
-pkgrel=3
+pkgrel=4
 pkgdesc='Lenovo Y900 camera service and ICP rules'
 depends=(kmod systemd v4l-utils)
 backup=(etc/udev/rules.d/60-persistent-v4l.rules)
@@ -18,6 +18,4 @@ package() {
         71-y900-cam-icp-no-uaccess.rules 90-y900-cam-icp.rules
     install -Dm644 -t "$pkgdir/usr/lib/modprobe.d" 90-y900-cam-icp.conf
     install -Dm644 -t "$pkgdir/usr/lib/systemd/system" tb522fu-camera-loom10.service
-    sed -i "s/^ConditionKernelVersion=.*/ConditionKernelVersion=$_kernel_release/" \
-        "$pkgdir/usr/lib/systemd/system/tb522fu-camera-loom10.service"
 }

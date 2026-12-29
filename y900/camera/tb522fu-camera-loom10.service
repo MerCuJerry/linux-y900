@@ -1,7 +1,7 @@
 [Unit]
-Description=Bring up TB522FU cameras (OV13B10 rear main + GT9772B AF + OV02B10 rear sub + SC820ACS front) on loom10
+Description=Bring up TB522FU cameras (OV13B10 rear main + GT9772B AF + OV02B10 rear sub + SC820ACS front)
 ConditionPathExists=/etc/y900-arch-root
-ConditionKernelVersion=7.4.0-tb522fu-loom10
+ConditionPathExists=/usr/lib/modules/%v/extra/tb522fu_rear_capture.ko
 Before=shutdown.target graphical.target
 After=multi-user.target sysinit.target tb522fu-module-index.service systemd-modules-load.service greetd.service systemd-journald.socket basic.target
 
