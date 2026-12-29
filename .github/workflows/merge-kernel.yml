@@ -39,12 +39,16 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/kernel.tar.zst"
           test "$(readlink .build/loom10/source)" = "$GITHUB_WORKSPACE"
 
-      - name: Finalize kernel image and companion packages
+      - name: Finalize kernel image and Arch packages
         run: y900/finalize.sh
 
       - name: Verify embedded initramfs and release checksums
         run: |
           cmp artifacts/initramfs.cpio.gz .build/loom10/usr/initramfs_inc_data
+          release=$(cat .build/loom10/include/config/kernel.release)
+          bsdtar -tf artifacts/linux-modules-y900-*-aarch64.pkg.tar.zst > "$RUNNER_TEMP/modules.list"
+          grep -Fx "usr/lib/modules/$release/modules.order" "$RUNNER_TEMP/modules.list"
+          grep -Fx "usr/lib/modules/$release/extra/camera_qcs9100.ko" "$RUNNER_TEMP/modules.list"
           (cd artifacts && sha256sum -c SHA256SUMS)
 
       - uses: actions/upload-artifact@v7

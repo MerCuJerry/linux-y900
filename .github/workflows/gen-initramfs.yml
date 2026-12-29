@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y e2fsprogs cpio
 
-      - name: Smoke test ARM64 tools with disposable modules
+      - name: Smoke test ARM64 tools with a disposable rootfs
         run: y900/gen-initramfs/test-initramfs.sh .build
 
       - uses: actions/upload-artifact@v7

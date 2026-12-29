@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 pkgname=y900-aon-cam
+epoch=1
 source "$startdir/../version.sh" || return 1
 pkgrel=2
 pkgdesc='Lenovo Y900 always-on camera setup'

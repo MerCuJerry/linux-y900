@@ -21,7 +21,9 @@ trap 'exit 143' TERM
 export TMPDIR="$work"
 unset KBUILD_EXTMOD KBUILD_EXTMOD_OUTPUT
 unset KCONFIG_CONFIG KCONFIG_AUTOCONFIG KCONFIG_AUTOHEADER KCONFIG_RUSTCCFG
-kmake=(make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 O="$BUILD_DIR")
+commit_info=$(git log -1 --format='%ct %H')
+commit_hash=${commit_info##* }
+kmake=(make -j"$(nproc)" ARCH=arm64 LLVM=1 LOCALVERSION="-g${commit_hash:0:12}" O="$BUILD_DIR")
 config="$BUILD_DIR/.config"
 INIT="$BUILD_DIR/initramfs.cpio.gz"
-modules="$BUILD_DIR/y900-modules.tar.gz"
+modules="$BUILD_DIR/y900-modules.tar"

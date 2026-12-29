@@ -37,7 +37,7 @@ is **PENDING** in the next controlled audio window.
   Built with:
   ```sh
   make -C "$KERNEL" O="$OUT" M="$ROOT/y900/audio/q6apm" \
-    ARCH=arm64 LLVM=1 LOCALVERSION=-loom10 modules
+    ARCH=arm64 LLVM=1 LOCALVERSION="-g$(git -C "$KERNEL" rev-parse HEAD | cut -c1-12)" modules
   ```
 - Static VI feedback DTB: `pinctrl gpio122 (i2s1_data0)`,
   `q6apmbedai/dai@29` and `sound/vi-feedback-dai-link` are part of

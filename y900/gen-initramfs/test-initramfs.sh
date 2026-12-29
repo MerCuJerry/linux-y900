@@ -8,22 +8,20 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 
-mkdir -p root marker/etc usr/lib/modules
+mkdir -p root marker/etc
 cp "$src/etc/y900-arch-root" marker/etc/
 truncate -s 32M root/userdata.img
 mkfs.ext4 -q -L arch -d marker root/userdata.img
-touch usr/lib/modules/test
-tar -czf modules.tar.gz usr/lib/modules
-"$src/build-initramfs.sh" "$inputs" modules.tar.gz test.cpio.gz
+"$src/build-initramfs.sh" "$inputs" test.cpio.gz
 cd root
 # Skip device nodes. A regular file suffices for redirected stdin in this test.
 gzip -dc ../test.cpio.gz | cpio -id --no-preserve-owner -f 'dev/*'
+test ! -e modules.tar.gz
+test ! -e usr/lib/modules
 touch dev/null
 sudo chroot --userspec="$(id -u):$(id -g)" . /bin/sh -eu -c '
 	export PATH=/bin:/usr/bin
 	sh -n /init
 	. /check-root
-	tar -xzf /modules.tar.gz -C /
-	test -f /lib/modules/test
 	check_filesystem /userdata.img
 '

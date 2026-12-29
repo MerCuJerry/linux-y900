@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Usage: build-initramfs.sh TOOLS_DIR MODULES.tar.gz OUTPUT.cpio.gz
+# Usage: build-initramfs.sh TOOLS_DIR OUTPUT.cpio.gz
 set -euo pipefail
 export LC_ALL=C
+if (( $# != 2 )); then
+	echo "Usage: $0 TOOLS_DIR OUTPUT.cpio.gz" >&2
+	exit 2
+fi
 
 src=$(cd "$(dirname "$0")" && pwd -P)
 inputs=$(realpath -e "${1:?missing initramfs tools directory}")
-modules=$(realpath -e "${2:?missing modules archive}")
-out=$(realpath -m "${3:?missing output archive path}")
+out=$(realpath -m "${2:?missing output archive path}")
 work=$(mktemp -d "$(dirname "$out")/.initramfs.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 ln -s "$inputs/busybox" build
 ln -s "$inputs/e2fsprogs" tools
 ln -s "$src" src
-ln -s "$modules" modules.tar.gz
 
 for file in build/busybox tools/usr/bin/{debugfs,e2fsck}; do
 	header=$(readelf -h "$file")
@@ -32,7 +34,7 @@ done
 # Both boot scripts expect all BusyBox commands in /bin.
 awk -F/ '{print $NF}' build/busybox.links | sort -u > applets
 for cmd in '[' awk basename cat grep hexdump ip ln ls mdev mkdir \
-	mount printf seq setsid sh sleep stat switch_root tar; do
+	mount printf seq setsid sh sleep stat switch_root; do
 	grep -Fxq "$cmd" applets || { echo "Missing applet: $cmd" >&2; exit 1; }
 done
 {

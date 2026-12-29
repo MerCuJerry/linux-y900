@@ -6,4 +6,8 @@ if [[ ! $_kernel_release =~ ^[[:alnum:]_.+-]+$ ]]; then
     printf 'Invalid kernel release: %s\n' "$_kernel_release" >&2
     return 1
 fi
-pkgver=$(sed -E 's/-rc([0-9]+)/rc\1/; s/-/_/g' <<< "$_kernel_release")
+# Sort packages by UTC commit time.
+read -r _timestamp _commit < "$_build_dir/y900-commit" || return 1
+_stamp=$(date -u -d "@$_timestamp" +%Y%m%d%H%M%S) || return 1
+_base=${_kernel_release%%-tb522fu*}
+pkgver=${_base/-rc/rc}.r${_stamp}.g${_commit:0:12}

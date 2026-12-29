@@ -20,10 +20,14 @@ flock -n 9 || { echo "Artifact directory already in use: $OUT" >&2; exit 1; }
 tools_dir=${1:-$ROOT/.build}
 artifacts="$work/artifacts"
 mkdir -p "$artifacts"
-cp "$modules" "$artifacts/modules.tar.gz"
+read -r prepared_release < "$BUILD_DIR/include/config/kernel.release"
+if [[ $(<"$BUILD_DIR/y900-commit") != "$commit_info" ]]; then
+	echo "Source commit changed since prepare.sh" >&2
+	exit 1
+fi
 
-packages=(y900-aon-cam y900-gaze y900-camera)
-package_companions() {
+packages=(linux-modules-y900 y900-aon-cam y900-gaze y900-camera)
+build_packages() {
 	local pkg dir
 	# Isolate makepkg output from the checkout.
 	mkdir -p "$work/y900/packaging"
@@ -45,10 +49,15 @@ package_companions() {
 	done
 }
 
-y900/gen-initramfs/build-initramfs.sh "$tools_dir" "$artifacts/modules.tar.gz" "$INIT"
+y900/gen-initramfs/build-initramfs.sh "$tools_dir" "$INIT"
 
 "${kmake[@]}" Image
-package_companions
+read -r final_release < "$BUILD_DIR/include/config/kernel.release"
+if [[ $prepared_release != "$final_release" ]]; then
+	echo "Kernel release changed: $prepared_release -> $final_release" >&2
+	exit 1
+fi
+build_packages
 
 # Assemble and verify this build before publishing any files to OUT.
 boot="$BUILD_DIR/arch/arm64/boot"
@@ -56,7 +65,7 @@ cp "$boot/Image" "$boot/dts/qcom/sm8750-lenovo-y900-acm.dtb" "$artifacts/"
 cp "$config" "$BUILD_DIR/Module.symvers" "$BUILD_DIR/System.map" "$INIT" "$artifacts/"
 files=(
 	Image sm8750-lenovo-y900-acm.dtb
-	initramfs.cpio.gz modules.tar.gz
+	initramfs.cpio.gz
 	.config Module.symvers System.map
 )
 

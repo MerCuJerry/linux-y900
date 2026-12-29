@@ -11,6 +11,7 @@ fi
 source "$(dirname "$0")/common.sh"
 command -v depmod >/dev/null || { echo "Missing required tool: depmod" >&2; exit 1; }
 stage="$work/stage"
+printf '%s\n' "$commit_info" > "$work/y900-commit"
 
 # Kbuild resolves INITRAMFS_SOURCE relative to O=. Keep the path stable
 # across the bootstrap and final link, including incremental builds.
@@ -32,7 +33,7 @@ awk '
 "${kmake[@]}" qcom/sm8750-lenovo-y900-acm.dtb vmlinux modules
 read -r REL < "$BUILD_DIR/include/config/kernel.release"
 
-# Generate the module index once, after installing the external modules.
+# Install all modules before checking dependencies.
 "${kmake[@]}" INSTALL_MOD_PATH="$stage/usr" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
 lib="$stage/usr/lib/modules/$REL"
 [ -L "$lib/build" ] && unlink "$lib/build"
@@ -103,9 +104,10 @@ for ko in "$lib"/extra/*.ko "$lib/kernel/sound/soc/qcom/qdsp6"/{snd-q6apm,q6apm-
 	fi
 done
 
-depmod -b "$stage/usr" -ae -F "$BUILD_DIR/System.map" "$REL"
+# The target kmod hook owns generated indexes.
+depmod -n -b "$stage/usr" -ae -F "$BUILD_DIR/System.map" "$REL" > /dev/null
 
-# Publish the module archive only after the pipeline succeeds.
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
-	-C "$stage" -cf - usr/lib/modules | gzip -n > "$work/modules.tar.gz"
-mv -T "$work/modules.tar.gz" "$modules"
+# CI compresses the entire build directory for the final packaging job.
+tar -C "$stage" -cf "$work/modules.tar" "usr/lib/modules/$REL"
+mv -T "$work/modules.tar" "$modules"
+mv -T "$work/y900-commit" "$BUILD_DIR/y900-commit"

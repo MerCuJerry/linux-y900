@@ -104,7 +104,6 @@ echo 'Y900: offline root check passed before first mount' >/dev/kmsg
 mount -t ext4 -o rw "$userdata_dev" /newroot || fail "mount rw failed"
 grep -qx 'board=lenovo-tb522fu' /newroot/etc/y900-arch-root || fail "root marker board mismatch"
 grep -qx 'root=arch' /newroot/etc/y900-arch-root || fail "root marker root mismatch"
-tar -xzf /modules.tar.gz -C /newroot || fail "install modules into rootfs"
 mount --move /dev /newroot/dev
 mount --move /proc /newroot/proc
 mount --move /sys /newroot/sys
