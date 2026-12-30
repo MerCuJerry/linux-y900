@@ -26,23 +26,6 @@ if [[ $(<"$BUILD_DIR/y900-commit") != "$commit_info" ]]; then
 	exit 1
 fi
 
-packages=(linux-y900 y900-aon-cam y900-gaze y900-camera)
-build_packages() {
-	local pkg
-	# Older makepkg releases override CARCH from the environment.
-	printf '%s\n' 'source /etc/makepkg.conf' 'CARCH=aarch64' 'PKGEXT=.pkg.tar.zst' \
-		> "$work/makepkg.conf"
-	for pkg in "${packages[@]}"; do
-		(
-			cd "$ROOT/y900/packaging/$pkg"
-			# Runtime dependencies belong on the target.
-			BUILD_DIR="$BUILD_DIR" PKGDEST="$artifacts" BUILDDIR="$work" \
-				CARCH=aarch64 PKGEXT=.pkg.tar.zst makepkg --config "$work/makepkg.conf" \
-				--nodeps --nocheck --nosign
-		)
-	done
-}
-
 y900/gen-initramfs/build-initramfs.sh "$tools_dir" "$INIT"
 
 "${kmake[@]}" Image
@@ -51,7 +34,16 @@ if [[ $prepared_release != "$final_release" ]]; then
 	echo "Kernel release changed: $prepared_release -> $final_release" >&2
 	exit 1
 fi
-build_packages
+# Older makepkg releases override CARCH from the environment.
+printf '%s\n' 'source /etc/makepkg.conf' 'CARCH=aarch64' 'PKGEXT=.pkg.tar.zst' \
+	> "$work/makepkg.conf"
+(
+	cd "$ROOT/y900/packaging/linux-y900"
+	# Runtime dependencies belong on the target.
+	BUILD_DIR="$BUILD_DIR" PKGDEST="$artifacts" BUILDDIR="$work" \
+		CARCH=aarch64 PKGEXT=.pkg.tar.zst makepkg --config "$work/makepkg.conf" \
+		--nodeps --nocheck --nosign
+)
 
 # Assemble and verify this build before publishing any files to OUT.
 boot="$BUILD_DIR/arch/arm64/boot"
@@ -78,9 +70,7 @@ fi
 # following them. Leave unrelated files alone and update the manifest last.
 (
 	cd "$artifacts"
-	for pkg in "${packages[@]}"; do
-		files+=("$pkg"-*-aarch64.pkg.tar.zst)
-	done
+	files+=(linux-y900-*-aarch64.pkg.tar.zst)
 	sha256sum "${files[@]}" > SHA256SUMS
 	sha256sum -c SHA256SUMS
 	for file in "${files[@]}" SHA256SUMS; do

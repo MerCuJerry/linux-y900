@@ -39,7 +39,7 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/kernel.tar.zst"
           test "$(readlink .build/loom10/source)" = "$GITHUB_WORKSPACE"
 
-      - name: Finalize kernel image and Arch packages
+      - name: Finalize kernel image and build linux-y900
         run: y900/finalize.sh
 
       - name: Verify embedded initramfs and release checksums
