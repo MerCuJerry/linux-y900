@@ -169,7 +169,6 @@ static void __init smp_build_mpidr_hash(void)
 }
 
 #ifdef CONFIG_Y900_ACM_DIAG_DTB
-extern const unsigned char y900_acm_dtb_begin[], y900_acm_dtb_end[];
 static unsigned char y900_acm_fdt[1024 * 1024] __aligned(8);
 #include "y900_acm_fdt.h"
 #endif
@@ -184,7 +183,7 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 		memblock_reserve(dt_phys, size);
 #ifdef CONFIG_Y900_ACM_DIAG_DTB
 	if (dt_virt) {
-		int result = y900_acm_merge_fdt(dt_virt, y900_acm_dtb_begin,
+		int result = y900_acm_merge_fdt(dt_virt, __dtb_start,
 					       y900_acm_fdt, sizeof(y900_acm_fdt));
 
 		if (result) {

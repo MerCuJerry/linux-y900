@@ -30,7 +30,7 @@ awk '
 	END { exit failed }
 ' "$config" y900/droidloom.fragment
 
-"${kmake[@]}" qcom/sm8750-lenovo-y900-acm.dtb vmlinux modules
+"${kmake[@]}" vmlinux modules
 read -r REL < "$BUILD_DIR/include/config/kernel.release"
 
 # Install all modules before checking dependencies.

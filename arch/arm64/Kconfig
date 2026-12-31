@@ -2679,3 +2679,9 @@ source "kernel/livepatch/Kconfig"
 config Y900_ACM_DIAG_DTB
 	bool "Y900 boot-only ACM diagnostic tree"
 	depends on ARCH_QCOM && OF
+    select GENERIC_BUILTIN_DTB
+
+config BUILTIN_DTB_NAME
+    string
+    depends on Y900_ACM_DIAG_DTB
+    default "qcom/sm8750-lenovo-y900-acm"
