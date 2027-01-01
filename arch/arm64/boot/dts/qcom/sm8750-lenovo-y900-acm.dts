@@ -675,6 +675,8 @@
  * This keeps power only; it does not program display clocks or the panel.
  */
 &{/framebuffer@fc800000} {
+	clocks = <&gcc GCC_DISP_HF_AXI_CLK>;
+
 	power-domains = <&rpmhpd RPMHPD_MMCX>;
 	required-opps = <&rpmhpd_opp_nom_l1>;
 };
