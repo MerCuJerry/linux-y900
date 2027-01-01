@@ -23,25 +23,13 @@ Host build check (out-rear):
   (differs from trace33 `018d3903...` only by build path/time/build-id; source is
   the trace33 source tree).
 
-Add to `y900/finalize.sh` before `depmod` (see `build-kernel-snippet.sh`):
-install both modules into `"$lib/extra/"` so `linux-y900` ships them with
-the exact `uname -r`; `y900-ipe` (0.1.2+) prefers `/lib/modules/$(uname -r)/extra`
-over its bundled trace33 module. ICP firmware `CAMERA_ICP.*` is proprietary and
-remains supplied by `y900-ipe-3a` (or install to `/lib/firmware` from a private
-input directory during release build; not stored in this bundle).
-
-Also add Kconfig/DT? No kernel config change is required; `cam_ovl` applies the
-pcoff overlay at insmod time (same runtime opt-in path as trace33). Keep
-`y900/ipe` out of the default in-tree build; it is only built explicitly by the
-snippet so normal kernel boot is unaffected.
-
-
 ## Route D Phase 1 (static DT, 2026-12-26)
 
 `sm8750-lenovo-y900-camera-ipe.dtsi` is now included statically by
 `sm8750-lenovo-y900-acm.dts`; `cam_ovl.ko` is retired and not built by
-`y900/finalize.sh`.  `finalize.sh` installs only
-`camera_qcs9100.ko` into `extra/`.
+`y900/build.sh`. The script installs `camera_qcs9100.ko` into `extra/`.
+`y900-ipe` (0.1.2+) prefers `/lib/modules/$(uname -r)/extra` over its
+bundled trace33 module. `y900-ipe-3a` supplies the proprietary ICP firmware.
 
 - DT provides `cam_req_mgr`/`cam_sync`/`cam_smmu`/`cam_cpas`/`cam_icp0`/
   `cam_icp0_hw`/`cam_ipe0`, with `qcom,nrt-only-qchannel` on `cam_cpas` and
@@ -56,7 +44,7 @@ snippet so normal kernel boot is unaffected.
 - Firmware must be installed at
   `/lib/firmware/qcom/sm8750/lenovo/tb522fu/CAMERA_ICP.*`; private firmware is
   not stored in the public tree (`Y900_CAMERA_ICP_INPUTS` optional staging in
-  `finalize.sh`).
+  `build.sh`).
 - Verification: `uart`/`camera-ipe` host scripts under
   `private/build/tb522fu-loom7/cp91/camera-ipe-spike/` plus
   `y900/camera/check-ipe-phandles.sh`.
