@@ -1,4 +1,4 @@
-name: Y900 initramfs tools
+name: Y900 initramfs
 
 on:
   workflow_dispatch:
@@ -27,20 +27,20 @@ jobs:
               /src/build-e2fsprogs.sh /out/e2fsprogs
             '
 
-      - name: Install host tools for the disposable ext4 image
+      - name: Install host tools for initramfs generation and testing
         run: |
           sudo apt-get update
-          sudo apt-get install -y e2fsprogs cpio
+          sudo apt-get install -y build-essential e2fsprogs cpio
 
-      - name: Smoke test ARM64 tools with a disposable rootfs
-        run: y900/gen-initramfs/test-initramfs.sh .build
+      - name: Generate initramfs
+        run: y900/gen-initramfs/build-initramfs.sh .build .build/initramfs.cpio.gz
+
+      - name: Smoke test the initramfs with a disposable rootfs
+        run: y900/gen-initramfs/test-initramfs.sh .build/initramfs.cpio.gz
 
       - uses: actions/upload-artifact@v7
         with:
-          name: y900-initramfs-tools
-          path: |
-            .build/busybox/busybox
-            .build/busybox/busybox.links
-            .build/e2fsprogs/usr/bin/debugfs
-            .build/e2fsprogs/usr/bin/e2fsck
+          name: y900-initramfs
+          path: .build/initramfs.cpio.gz
+          compression-level: 0
           if-no-files-found: error

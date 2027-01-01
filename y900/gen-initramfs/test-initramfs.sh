@@ -3,7 +3,7 @@
 # Native ARM64 smoke test. Only the disposable ext4 image is checked.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd -P)
-inputs=$(realpath -e "${1:?missing initramfs tools directory}")
+archive=$(realpath -e -- "${1:?missing initramfs archive}")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -12,10 +12,9 @@ mkdir -p root marker/etc
 cp "$src/etc/y900-arch-root" marker/etc/
 truncate -s 32M root/userdata.img
 mkfs.ext4 -q -L arch -d marker root/userdata.img
-"$src/build-initramfs.sh" "$inputs" test.cpio.gz
 cd root
 # Skip device nodes. A regular file suffices for redirected stdin in this test.
-gzip -dc ../test.cpio.gz | cpio -id --no-preserve-owner -f 'dev/*'
+gzip -dc "$archive" | cpio -id --no-preserve-owner -f 'dev/*'
 test ! -e modules.tar.gz
 test ! -e usr/lib/modules
 touch dev/null

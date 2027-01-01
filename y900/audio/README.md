@@ -64,11 +64,11 @@ data; follow original vendor licenses):
 - `private/sp-bank.bin` — 32,712 B, SHA-256 `b086e43ffa631ab826640383a1f4a6b90f78f3511e46a53e107ce69bd235b3c4`
 - `private/sp-re.bin` — 48 B, SHA-256 `c84c1bb5a5804e55d32d8d9b52490903c85e72cbaeea8a01560b1f14ca568ed9`
 
-`y900/prepare.sh` reads them from `Y900_AUDIO_INPUTS` (default
+`y900/build.sh` reads them from `Y900_AUDIO_INPUTS` (default
 `$ROOT/y900/audio/private`):
 
 ```sh
-Y900_AUDIO_INPUTS="$PWD/y900/audio/private" y900/prepare.sh
+Y900_AUDIO_INPUTS="$PWD/y900/audio/private" y900/build.sh
 ```
 
 The generated runtime topology/ACF files are also public in `y900-porting`

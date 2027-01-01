@@ -14,6 +14,7 @@ options=(!strip !debug)
 
 package() {
     install -Dm644 "$_build_dir/arch/arm64/boot/Image" "$pkgdir/boot/Image"
-    bsdtar -xf "$_build_dir/y900-modules.tar" -C "$pkgdir" "usr/lib/modules/$_kernel_release"
+    mkdir -p "$pkgdir/usr/lib/modules"
+    cp -R "${MODULES_STAGE:?}/usr/lib/modules/$_kernel_release" "$pkgdir/usr/lib/modules/"
     test -s "$pkgdir/usr/lib/modules/$_kernel_release/modules.order"
 }

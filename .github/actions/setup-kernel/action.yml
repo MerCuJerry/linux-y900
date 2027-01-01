@@ -1,5 +1,5 @@
 name: Set up Y900 kernel build
-description: Install the same host tools for the initial build and final link.
+description: Install the kernel build and Arch packaging tools.
 runs:
   using: composite
   steps:
@@ -11,5 +11,6 @@ runs:
         sudo apt-get update
         sudo apt-get install -y \
           clang lld llvm bc bison flex libssl-dev libelf-dev libclang-dev \
-          cpio gzip xz-utils zstd kmod python3 device-tree-compiler pahole
+          cpio gzip xz-utils zstd kmod python3 device-tree-compiler pahole \
+          makepkg pacman-package-manager fakeroot libarchive-tools
         cargo install --locked bindgen-cli
