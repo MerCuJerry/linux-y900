@@ -16,7 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-kernel
-      - name: Prepare kernel, DTB and modules
+      - name: Prepare kernel, DTB and module objects
         run: y900/prepare.sh
 
       # Kbuild needs the original paths, executable bits, links and mtimes.
