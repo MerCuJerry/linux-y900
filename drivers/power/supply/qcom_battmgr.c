@@ -17,7 +17,6 @@
 #include <linux/soc/qcom/pdr.h>
 #include <linux/soc/qcom/pmic_glink.h>
 #include <linux/math.h>
-#include <linux/math64.h>
 #include <linux/units.h>
 
 #define BATTMGR_CHEMISTRY_LEN	4
@@ -1178,9 +1177,6 @@ static const u8 sm8350_bat_prop_map[] = {
 	[POWER_SUPPLY_PROP_CYCLE_COUNT] = BATT_CYCLE_COUNT,
 	[POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN] =  BATT_CHG_FULL_DESIGN,
 	[POWER_SUPPLY_PROP_CHARGE_FULL] = BATT_CHG_FULL,
-	[POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN] = BATT_CHG_FULL_DESIGN,
-	[POWER_SUPPLY_PROP_ENERGY_FULL] = BATT_CHG_FULL,
-	[POWER_SUPPLY_PROP_ENERGY_NOW] = BATT_CHG_COUNTER,
 	[POWER_SUPPLY_PROP_MODEL_NAME] = BATT_MODEL_NAME,
 	[POWER_SUPPLY_PROP_TIME_TO_FULL_AVG] = BATT_TTF_AVG,
 	[POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG] = BATT_TTE_AVG,
@@ -1203,21 +1199,7 @@ static int qcom_battmgr_bat_sm8350_update(struct qcom_battmgr *battmgr,
 	prop = sm8350_bat_prop_map[psp];
 
 	mutex_lock(&battmgr->lock);
-	if (battmgr->variant == QCOM_BATTMGR_SM8550 &&
-	    (psp == POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN ||
-	     psp == POWER_SUPPLY_PROP_ENERGY_FULL ||
-	     psp == POWER_SUPPLY_PROP_ENERGY_NOW ||
-	     psp == POWER_SUPPLY_PROP_POWER_NOW)) {
-		unsigned int base = prop;
-
-		if (psp == POWER_SUPPLY_PROP_POWER_NOW)
-			base = BATT_CURR_NOW;
-		ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET, base, 0);
-		if (!ret)
-			ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET, BATT_VOLT_NOW, 0);
-	} else {
-		ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET, prop, 0);
-	}
+	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_GET, prop, 0);
 	mutex_unlock(&battmgr->lock);
 
 	return ret;
@@ -1316,15 +1298,7 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 		val->intval = battmgr->status.current_now;
 		break;
 	case POWER_SUPPLY_PROP_POWER_NOW:
-		if (battmgr->variant == QCOM_BATTMGR_SM8550) {
-			s64 current_ua = (s64)battmgr->status.current_now;
-
-			if (current_ua < 0)
-				current_ua = -current_ua;
-			val->intval = div_s64(current_ua * battmgr->status.voltage_now, 1000000);
-		} else {
-			val->intval = battmgr->status.power_now;
-		}
+		val->intval = battmgr->status.power_now;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		/* Property-get firmware reports charge without BATTMGR_BAT_INFO. */
@@ -1355,21 +1329,11 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 		val->intval = battmgr->info.charge_count;
 		break;
 	case POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN:
-		if (battmgr->variant == QCOM_BATTMGR_SM8550) {
-			val->intval = div_s64((s64)battmgr->info.design_capacity *
-					      battmgr->status.voltage_now, 1000000);
-			break;
-		}
 		if (unit != QCOM_BATTMGR_UNIT_mWh)
 			return -ENODATA;
 		val->intval = battmgr->info.design_capacity;
 		break;
 	case POWER_SUPPLY_PROP_ENERGY_FULL:
-		if (battmgr->variant == QCOM_BATTMGR_SM8550) {
-			val->intval = div_s64((s64)battmgr->info.last_full_capacity *
-					      battmgr->status.voltage_now, 1000000);
-			break;
-		}
 		if (unit != QCOM_BATTMGR_UNIT_mWh)
 			return -ENODATA;
 		val->intval = battmgr->info.last_full_capacity;
@@ -1380,11 +1344,6 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 		val->intval = battmgr->info.capacity_low;
 		break;
 	case POWER_SUPPLY_PROP_ENERGY_NOW:
-		if (battmgr->variant == QCOM_BATTMGR_SM8550) {
-			val->intval = div_s64((s64)battmgr->info.charge_count *
-					      battmgr->status.voltage_now, 1000000);
-			break;
-		}
 		if (unit != QCOM_BATTMGR_UNIT_mWh)
 			return -ENODATA;
 		val->intval = battmgr->status.capacity;
@@ -1693,9 +1652,6 @@ static const enum power_supply_property sm8550_bat_props[] = {
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_CHARGE_FULL,
-	POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN,
-	POWER_SUPPLY_PROP_ENERGY_FULL,
-	POWER_SUPPLY_PROP_ENERGY_NOW,
 	POWER_SUPPLY_PROP_MODEL_NAME,
 	POWER_SUPPLY_PROP_TIME_TO_FULL_AVG,
 	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
